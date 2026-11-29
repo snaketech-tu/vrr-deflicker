@@ -1,0 +1,4 @@
+build/
+*.o
+*.exe
+third_party/
