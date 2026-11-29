@@ -1,0 +1,29 @@
+// Icon, manifest and version info for VrrDeflicker.exe. Paths are relative to the repository root.
+#include <winver.h>
+
+1 ICON "res/app.ico"
+1 24 "res/app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "VRR De-Flickerer"
+            VALUE "ProductName", "VRR De-Flickerer"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "VrrDeflicker.exe"
+            VALUE "InternalName", "VrrDeflicker"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END
