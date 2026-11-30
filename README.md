@@ -1,6 +1,14 @@
-<img src="res/icon-preview.png" width="96" align="right" alt="">
+<p align="center">
+  <img src="res/icon-preview.png" width="128" alt="VRR De-Flickerer icon">
+</p>
 
-# VRR De-Flickerer
+<h1 align="center">VRR De-Flickerer</h1>
+
+<p align="center">
+  <a href="../../releases/latest"><b>Download</b></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#status">Status</a>
+</p>
 
 A small Windows tray app that stops the brightness flicker G-SYNC and FreeSync monitors
 show while the program in front draws at a low or unsteady frame rate: browsers, Electron
