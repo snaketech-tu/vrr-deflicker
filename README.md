@@ -5,7 +5,7 @@
 <h1 align="center">VRR De-Flickerer</h1>
 
 <p align="center">
-  <a href="../../releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/snaketech-tu/vrr-deflicker/releases/latest"><b>Download</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#status">Status</a>
 </p>
@@ -47,7 +47,7 @@ brightness slightly with refresh rate, and those jumps are the flicker.
 
 ## Quick start
 
-1. Download `VrrDeflicker.exe` from the [latest release](../../releases/latest), or build it
+1. Download `VrrDeflicker.exe` from the [latest release](https://github.com/snaketech-tu/vrr-deflicker/releases/latest), or build it
    yourself (see [Building](#building)), and run it. It lives in the system tray, next to the
    clock. Windows SmartScreen may warn about an unknown publisher because the exe is not
    signed: choose *More info*, then *Run anyway*.
