@@ -362,7 +362,7 @@ echo "== 12. NVIDIA: the frame doubling driver setting (\"Fix flicker in games n
 # Wine's emulated display adapter has vendor id 0000; the app is told to take it for NVIDIA's.
 CLASSKEY='HKLM\System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000'
 value() { wine reg query "$CLASSKEY" /v vrrFrameSplitBehavior 2>/dev/null | tr -d '\r' | awk '/vrrFrameSplitBehavior/ {print $3}'; }
-lfc_cmd() { (cd "$BIN" && wine "C:\\bin\\tool.exe" command 104); }   # the menu item
+lfc_cmd() { (cd "$BIN" && wine "C:\\bin\\tool.exe" command 104); }   # the switch in the control panel
 helper_done() { local before=$1; wait_for_more "driver setting: helper finished" "$before"; sleep 1; }
 reset; cp "$T/nvapi64.dll" "$SYS32/"
 wine reg delete "$CLASSKEY" /v vrrFrameSplitBehavior /f >/dev/null 2>&1

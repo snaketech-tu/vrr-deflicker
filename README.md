@@ -28,7 +28,7 @@ not affected.
 | FreeSync switch for listed programs | AMD | **Experimental.** Opt-in. Tested only against a mock driver, not yet on AMD hardware. |
 
 Reports from other GPUs and monitors are very welcome, in particular from AMD owners: please
-open an issue with your GPU, monitor, driver version and the app's log (tray menu, *Open log*).
+open an issue with your GPU, monitor, driver version and the app's log (control panel, *Open log*).
 
 ## Requirements
 
@@ -58,13 +58,14 @@ brightness slightly with refresh rate, and those jumps are the flicker.
    program is held at the full rate. A game you add while it runs full screen keeps VRR and
    is only stopped from dropping below half the full rate (see
    [How far the rate may drop](#how-far-the-rate-may-drop-nvidia)).
-4. **AMD (experimental):** right-click the tray icon and tick *Fix flicker for listed programs*. FreeSync is
-   then switched off while a listed program has focus.
-5. **NVIDIA, games around 50 to 60 fps (experimental):** if a game flickers there, right-click the tray icon
-   and choose *Fix flicker in games near 60 fps*. It explains what it changes and asks first
-   (see [Games near 60 fps](#games-near-60-fps-nvidia-experimental)).
+4. **AMD (experimental):** click the tray icon to open the control panel and switch on *Fix flicker for
+   listed programs*. FreeSync is then switched off while a listed program has focus.
+5. **NVIDIA, games around 50 to 60 fps (experimental):** if a game flickers there, open the control panel
+   and switch on *Fix flicker in games near 60 fps*. It explains what it changes, when it helps and
+   what it costs, and asks first (see [Games near 60 fps](#games-near-60-fps-nvidia-experimental)).
 
-Hover over the tray icon to see what the app is doing for the program in front.
+Hover over the tray icon to see what the app is doing for the program in front, or click it for
+the control panel.
 
 ## How it fixes it
 
@@ -91,7 +92,7 @@ refresh rate (165 Hz on a 165 Hz monitor, held at 164.2 Hz to stay clear of roun
 
 Holding the rate steady removes the flicker completely, and with it VRR. That is right for a
 browser or a chat program and wrong for a game, so each listed program has its own setting.
-The tray menu offers three, with the numbers worked out for your display. On a 165 Hz
+The control panel offers three, with the numbers worked out for your display. On a 165 Hz
 monitor whose VRR range starts at 48 Hz they read:
 
 | Choice | While the program has focus | Meant for |
@@ -100,7 +101,7 @@ monitor whose VRR range starts at 48 Hz they read:
 | **Never below 82 Hz** (half the full rate) | The rate moves freely between 82 and 165 Hz. A loading screen at 10 fps can no longer pull the panel down to 48 Hz, and because the range still spans a factor of two, the driver can show any lower frame rate by repeating frames. | Games. The default for a program you add while it runs full screen. |
 | **Never below 124 Hz** (three quarters) | Less room for the rate to move, so less flicker. VRR only helps above 124 fps. | Games that still flicker with the choice above. |
 
-The menu names the lowest rate your display goes to by itself, so you can see how much room
+The control panel names the lowest rate your display goes to by itself, so you can see how much room
 there is. A choice that would change nothing on your display, because it does not go that low
 anyway, is left out. For any other value, write the number of Hz after the program's name in
 the program list, for example `mygame.exe 100`. The top of that file says which numbers make
@@ -128,15 +129,15 @@ between about 55 Hz and 110 Hz, and an OLED shows every jump as a change in brig
 
 *Fix flicker in games near 60 fps* changes the hidden driver setting `vrrFrameSplitBehavior`
 to `0x80010055`, which makes the driver double frames only when it has to: below the display's
-own minimum (48 fps in the example). The menu works the numbers out for your display.
+own minimum (48 fps in the example). The control panel works the numbers out for your display.
 
 | | |
 | --- | --- |
 | **Covers** | Every game and program, also while the app is closed. It is a setting of the graphics adapter, not of a window. |
 | **Applying it** | Windows asks for administrator permission, then the graphics driver restarts: all screens go black for a few seconds. Close games and videos first. The app itself keeps running without administrator rights; only this one step asks. |
-| **Undo** | Click the same menu item again. The app puts back what was there before: nothing (the driver's own value), or a value you had set yourself. |
+| **Undo** | Switch it off again in the control panel. The app puts back what was there before: nothing (the driver's own value), or a value you had set yourself. |
 | **Driver updates** | A clean driver install can remove the setting. The app checks at start and whenever the display changes, and if it is gone, a notification offers to set it again (once per driver version). |
-| **With the refresh floor** | A floor below the full rate makes the driver double frames again below the floor's rate, so for a listed game it brings the switching back at, for example, 82 fps instead of 48. While this setting is on, the hotkey does not add games, and after switching it on the app offers to take listed games with a floor off the list. A game that still flickers, say on loading screens, can be added from the tray menu. |
+| **With the refresh floor** | A floor below the full rate makes the driver double frames again below the floor's rate, so for a listed game it brings the switching back at, for example, 82 fps instead of 48. While this setting is on, the hotkey does not add games, and after switching it on the app offers to take listed games with a floor off the list. A game that still flickers, say on loading screens, can be added from the control panel. |
 | **Status** | Tested only under Wine against an emulated adapter, not yet on real hardware. The value comes from public reverse-engineering notes on driver 621.12 ([NvidiaGsyncTweaks](https://github.com/Orbmu2k/NvidiaGsyncTweaks), `docs/DRIVER-ANALYSIS.md`); NVIDIA does not document it and may change it in any driver. |
 
 To check that it works: cap a game at 55 fps and watch the monitor's own refresh counter. It
@@ -171,18 +172,22 @@ should read about 55 Hz with the setting (about 110 Hz without).
   `hotkey=none` switches it off. Keys: A-Z, 0-9, F1-F24, with Ctrl, Alt or Win.
 - When the app exits, the log notes how long it ran and how much CPU time it used.
 
-## Tray menu
+## Control panel
 
-| Item | Meaning |
+Click the tray icon (left or right) to open it; click elsewhere or press Esc to close it.
+It works with the keyboard too: arrow keys or Tab to move, Enter or Space to choose.
+
+| Part | Meaning |
 | --- | --- |
-| Add *program* to the list | Same as the hotkey, for the program you were last in. |
-| *program*: steady 165 Hz ▸ | Shown instead when that program is already listed: how far the refresh rate may drop while it has focus, and *Remove from the list*. |
-| Listed programs ▸ | Every listed program with its setting, and *Edit the list as text...*, which opens `apps.txt`. Changes apply as soon as you save. |
-| Fix flicker in games near 60 fps... | NVIDIA only, opt-in: the driver setting described in [Games near 60 fps](#games-near-60-fps-nvidia-experimental). Ticked while it is in place. Explains and asks before it changes anything. |
-| Fix flicker for listed programs | The fix itself, on or off. Shown for the graphics driver the app found; with both an NVIDIA and an AMD driver there is one item for each. |
+| Status line | Whether the fix is on and how many programs it watches, or what is missing. |
+| Just used | Shown when the program you were last in is not listed: *Add to list* does the same as the hotkey. A program that ran full screen is added as a game. |
+| Programs on your list | Every listed program with its setting. Click one to see how far the refresh rate may drop while it has focus (steady, or a floor for games), and *Remove from list*. The program you were last in comes first, opened. |
+| Fix flicker for listed programs | The fix itself, on or off. Shown for the graphics driver the app found; with both an NVIDIA and an AMD driver there is one switch for each. |
+| Fix flicker in games near 60 fps | NVIDIA only, opt-in: the driver setting described in [Games near 60 fps](#games-near-60-fps-nvidia-experimental). Says with your display's numbers what it changes and what it costs, and asks before it changes anything. |
 | Start with Windows | Starts the app when you sign in. |
+| Edit list as text | Opens `apps.txt`. Changes apply as soon as you save. |
 | Open log | What the app did and why, useful when something does not work. |
-| Exit | Puts the display back and quits. |
+| Quit | Puts the display back and quits. |
 
 Settings, the program list and the log are in `%APPDATA%\VrrDeflicker`.
 
@@ -194,7 +199,7 @@ Settings, the program list and the log are in `%APPDATA%\VrrDeflicker`.
   loses focus, when it exits, and when Windows shuts down. It changes nothing else on the
   system besides its own folder, one autostart entry if you tick *Start with Windows*, and the
   driver setting if you choose *Fix flicker in games near 60 fps*. That one stays until you
-  undo it in the menu, because it is meant to.
+  undo it in the control panel, because it is meant to.
 - **If the app is killed while a fix is held**, it puts the display back the next time it
   starts.
 - **Taking the refresh floor off:** before the floor goes on, the app notes the display's own
@@ -241,7 +246,8 @@ known for the hardware named above.
 
 | File | Role |
 | --- | --- |
-| `src/main.cpp` | The app: tray icon, menu, hotkey, following the focus. |
+| `src/main.cpp` | The app: tray icon, what the control panel shows, hotkey, following the focus. |
+| `src/ui.*` | The control panel and dialogs, drawn with Direct2D and DirectWrite in one dark style. |
 | `src/nvidia.*`, `src/nvidia_abi.h` | NVIDIA refresh floor through NVAPI. |
 | `src/lfc.*` | NVIDIA frame doubling setting: reading it, the elevated helper that writes it and restarts the driver. |
 | `src/amd.*`, `src/adlx_abi.h` | AMD FreeSync switch through ADLX. |
@@ -256,7 +262,7 @@ known for the hardware named above.
 This is an independent project, not affiliated with or endorsed by NVIDIA or AMD. It uses
 public driver interfaces (NVAPI, ADLX) and one undocumented driver setting, which a driver
 update may change. Exiting the app puts the display back; the opt-in driver setting is undone
-from the tray menu.
+from the control panel.
 
 ## License
 
