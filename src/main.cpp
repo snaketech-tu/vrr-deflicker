@@ -273,11 +273,11 @@ void FloorChoiceText(const core::Floor& floor, std::wstring* title, std::wstring
     std::wstring hz = std::to_wstring(FloorHzHere(floor));
     *title = (floor.mode == core::FloorMode::Steady ? L"Steady " : L"Never below ") + hz + L" Hz";
     switch (floor.mode) {
-    case core::FloorMode::Steady: *text = L"No flicker at all. VRR pauses while it is in front. Best for desktop programs."; break;
+    case core::FloorMode::Steady: *text = L"Least flicker. VRR pauses while it is in front. Best for desktop programs."; break;
     case core::FloorMode::Game:
         *text = LfcActive() ? L"For games that still flicker, for example on loading screens. VRR keeps working above " + hz +
                                   L" fps; below that, frames are doubled again."
-                            : L"Best for games. VRR keeps working; the refresh rate just cannot drop low enough to flicker.";
+                            : L"Best for games. VRR keeps working; the refresh rate just cannot drop to where flicker is worst.";
         break;
     case core::FloorMode::Strong: *text = L"Less flicker than the game choice, but VRR only works above " + hz + L" fps."; break;
     case core::FloorMode::Custom: *text = L"Set by hand in the program list file."; break;
@@ -412,7 +412,7 @@ void ToggleProgram(const std::wstring& exe, bool likeGame, bool fromHotkey = fal
         // A floor would bring frame doubling back above the display's minimum (see OnLfcDone).
         MessageBeep(MB_ICONASTERISK);
         Log(L"%ls not added: a game, and the frame doubling setting is on", exe.c_str());
-        Notify(exe + L" was not added: \"Fix flicker in games near 60 fps\" already covers games. If it still flickers, "
+        Notify(exe + L" was not added: \"Reduce flicker in games near 60 fps\" already covers games. If it still flickers, "
                L"for example on loading screens, add it from the tray menu.");
         return;
     }
@@ -429,7 +429,7 @@ void ToggleProgram(const std::wstring& exe, bool likeGame, bool fromHotkey = fal
     else if (NvidiaFixOn() && floor.mode == core::FloorMode::Game)
         Notify(exe + L" added as a game: while it has focus the refresh rate never drops below " + std::to_wstring(FloorHzHere(floor)) +
                L" Hz, and VRR keeps working. You can change this in the tray menu.");
-    else if (NvidiaFixOn() || AmdFixOn()) Notify(exe + L" added. Its flicker is fixed while it has focus.");
+    else if (NvidiaFixOn() || AmdFixOn()) Notify(exe + L" added. Its flicker is reduced while it has focus.");
     else if (g.nvidiaPresent || g.amdPresent) Notify(exe + L" added, but the fix is switched off. Switch it on in the tray menu.", true);
     else Notify(exe + L" added, but no NVIDIA or AMD driver was found, so there is nothing to fix it with.", true);
 }
@@ -505,7 +505,7 @@ void CheckLfc() {
     if (g.config.lfcFix && !LfcActive() && g.config.lfcNoticed != g.lfc.driverVersion) {
         g.config.lfcNoticed = g.lfc.driverVersion;
         save = true;
-        Notify(L"The NVIDIA driver was updated or reinstalled, and that reset \"Fix flicker in games near 60 fps\". "
+        Notify(L"The NVIDIA driver was updated or reinstalled, and that reset \"Reduce flicker in games near 60 fps\". "
                L"Click here to set it again.", true);
         g.balloonReapplies = true;
     }
@@ -537,7 +537,7 @@ void RunLfcHelper(bool on) {
     }
 }
 
-// What goes wrong without "Fix flicker in games near 60 fps", with this display's numbers
+// What goes wrong without "Reduce flicker in games near 60 fps", with this display's numbers
 // where they are known.
 std::wstring LfcProblemText() {
     core::DoublingPoint own = OwnDoubling();
@@ -592,7 +592,7 @@ void OnLfcCommand() {
         RunLfcHelper(false);
         return;
     }
-    if (!AskYesNo(L"Fix flicker in games near 60 fps?",
+    if (!AskYesNo(L"Reduce flicker in games near 60 fps?",
                   L"## What it does\n\n" + LfcProblemText() + L"\n\n"
                   L"This changes a hidden setting of the graphics driver (vrrFrameSplitBehavior) so that it doubles frames only below " +
                   minimum + L", where the display really needs it. Between " + minimum + L" and 60 fps the refresh rate then simply "
@@ -682,7 +682,7 @@ void AddProgramRows(std::vector<ui::Item>& items, size_t block, const core::App&
         row.text = FloorShortText(app.floor);
         row.text[0] = towupper(row.text[0]);
     }
-    else if (NvidiaFixOn() || AmdFixOn()) row.text = L"Flicker fixed while it is in front";
+    else if (NvidiaFixOn() || AmdFixOn()) row.text = L"Flicker reduced while it is in front";
     else row.text = L"Not fixed: the fix is switched off";
     if (app.exe == g.lastProgram) {
         row.badge = L"Just used";
@@ -731,7 +731,7 @@ ui::Panel BuildPanel() {
     const auto& apps = g.config.apps;
     std::wstring count = std::to_wstring(apps.size()) + (apps.size() == 1 ? L" program" : L" programs");
     if (!g.nvidiaPresent && !g.amdPresent) {
-        panel.status = L"No NVIDIA or AMD driver found, so there is nothing to fix flicker with";
+        panel.status = L"No NVIDIA or AMD driver found, so there is nothing to reduce flicker with";
         panel.statusTone = ui::Tone::Warn;
     } else if (g.lfcBusy) {
         panel.status = L"Changing the driver setting\x2026";
@@ -762,7 +762,7 @@ ui::Panel BuildPanel() {
     if (!g.lastProgram.empty() && !last) {
         add(ui::Kind::Section, L"Just used");
         ui::Item& hero = add(ui::Kind::Hero, g.lastProgram,
-                             L"Not on your list, so its flicker is not fixed." +
+                             L"Not on your list, so nothing is done about its flicker yet." +
                                  std::wstring(g.lastProgramFullscreen && FloorChoices()
                                                   ? L" It ran fullscreen, so it is added as a game and keeps VRR."
                                                   : L""),
@@ -789,15 +789,15 @@ ui::Panel BuildPanel() {
     if (g.nvidiaPresent || g.amdPresent || g.lfc.adapters) add(ui::Kind::Section, L"Flicker fixes");
     bool both = g.nvidiaPresent && g.amdPresent;
     if (g.nvidiaPresent) {
-        ui::Item& item = add(ui::Kind::Toggle, both ? L"NVIDIA: fix flicker for listed programs" : L"Fix flicker for listed programs",
-                             L"While a listed program is in front, the refresh rate is held up so the screen cannot dim and brighten. "
+        ui::Item& item = add(ui::Kind::Toggle, both ? L"NVIDIA: reduce flicker for listed programs" : L"Reduce flicker for listed programs",
+                             L"While a listed program is in front, the refresh rate is held up, so the screen dims and brightens far less. "
                              L"G-SYNC stays on and the screen never goes black.",
                              ID_NVIDIA_FIX);
         item.on = g.config.nvidiaFloor;
         item.enabled = !g.lfcBusy;
     }
     if (g.amdPresent) {
-        ui::Item& item = add(ui::Kind::Toggle, both ? L"AMD: fix flicker for listed programs" : L"Fix flicker for listed programs",
+        ui::Item& item = add(ui::Kind::Toggle, both ? L"AMD: reduce flicker for listed programs" : L"Reduce flicker for listed programs",
                              L"While a listed program is in front, FreeSync is switched off, and back on a few seconds after. "
                              L"The screen may go black for a moment at each switch.",
                              ID_AMD_FIX);
@@ -805,7 +805,7 @@ ui::Panel BuildPanel() {
         item.badge = L"Experimental";
     }
     if (g.lfc.adapters) {
-        ui::Item& item = add(ui::Kind::Toggle, L"Fix flicker in games near 60 fps", L"", ID_LFC_FIX);
+        ui::Item& item = add(ui::Kind::Toggle, L"Reduce flicker in games near 60 fps", L"", ID_LFC_FIX);
         LfcPanelText(&item.text, &item.detail);
         item.on = LfcActive();
         item.badge = L"Experimental";
@@ -999,12 +999,12 @@ void ShowWelcome() {
         text += L"\x2022 NVIDIA card found: while a listed program is in front, its refresh rate is held steady. "
                 L"G-SYNC stays on and the screen never goes black.\n"
                 L"\x2022 Games keep VRR: a program you add while it runs fullscreen counts as a game, and its refresh rate only gets a "
-                L"floor, low enough for VRR and high enough not to flicker. The control panel lets you change this per program.\n";
+                L"floor, low enough for VRR and high enough to flicker much less. The control panel lets you change this per program.\n";
     if (g.amdPresent)
-        text += L"\x2022 AMD card found: to use the fix, open the control panel and switch on \"Fix flicker for listed programs\". "
+        text += L"\x2022 AMD card found: to use the fix, open the control panel and switch on \"Reduce flicker for listed programs\". "
                 L"FreeSync is then off while a listed program is in front, and the screen may go black briefly at each switch.\n";
     if (!g.nvidiaPresent && !g.amdPresent)
-        text += L"\x2022 No NVIDIA or AMD graphics driver was found on this PC, so there is nothing to fix flicker with.\n";
+        text += L"\x2022 No NVIDIA or AMD graphics driver was found on this PC, so there is nothing to reduce flicker with.\n";
     if (!text.empty() && text.back() == L'\n') text.pop_back();
     ShowDialog(L"VRR De-Flickerer is running", text);
 }

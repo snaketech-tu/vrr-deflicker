@@ -125,7 +125,7 @@ sleep 2; hotkey; sleep 2
 check "hotkey added the focused program to the list" has "$APPDATA/apps.txt" "othertest.exe"
 check "and the floor went on for it at once" [ "$(writes)" -gt "$before" ]
 check "its status says so" has "$LOG" "focus: othertest.exe: refresh rate held steady"
-check "and so does the notification" has "$LOG" "notify: othertest.exe added. Its flicker is fixed while it has focus."
+check "and so does the notification" has "$LOG" "notify: othertest.exe added. Its flicker is reduced while it has focus."
 hotkey; sleep 3
 check "second hotkey removed it from the list" hasnt "$APPDATA/apps.txt" "othertest.exe"
 check "and the floor came off although the program still has focus" [ "$(floor)" = "20833" ]
@@ -358,7 +358,7 @@ stop_tray
 fi
 
 if scenario 12; then
-echo "== 12. NVIDIA: the frame doubling driver setting (\"Fix flicker in games near 60 fps\")"
+echo "== 12. NVIDIA: the frame doubling driver setting (\"Reduce flicker in games near 60 fps\")"
 # Wine's emulated display adapter has vendor id 0000; the app is told to take it for NVIDIA's.
 CLASSKEY='HKLM\System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000'
 value() { wine reg query "$CLASSKEY" /v vrrFrameSplitBehavior 2>/dev/null | tr -d '\r' | awk '/vrrFrameSplitBehavior/ {print $3}'; }
@@ -395,10 +395,10 @@ stop_tray
 echo "-- a driver update removed the value"
 wine reg delete "$CLASSKEY" /v vrrFrameSplitBehavior /f >/dev/null 2>&1
 tray_with VRRDEFLICKER_TEST_VENDOR=0000 VRRDEFLICKER_TEST_ANSWER=no
-check "noticed, and offered to set it again" count "$LOG" "that reset \"Fix flicker in games near 60 fps\"" 1
+check "noticed, and offered to set it again" count "$LOG" "that reset \"Reduce flicker in games near 60 fps\"" 1
 stop_tray
 tray_with VRRDEFLICKER_TEST_VENDOR=0000 VRRDEFLICKER_TEST_ANSWER=no
-check "but only once for that driver version" count "$LOG" "that reset \"Fix flicker in games near 60 fps\"" 1
+check "but only once for that driver version" count "$LOG" "that reset \"Reduce flicker in games near 60 fps\"" 1
 stop_tray
 
 echo "-- undo puts back what was there before"
