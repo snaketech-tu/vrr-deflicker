@@ -11,7 +11,8 @@
 // doubling start only at the display's own minimum (lfc.h). Needs administrator rights and
 // a driver restart, so it is a choice in the menu with an explanation first.
 //
-// This file is the app itself: tray icon, menu, hotkey, and following the focus.
+// This file is the app itself: tray icon, control panel content, hotkey, and following the
+// focus. The panel and dialogs are drawn in ui.cpp.
 #include <windows.h>
 #include <shellapi.h>
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include "core.h"
 #include "lfc.h"
 #include "nvidia.h"
+#include "ui.h"
 #include "util.h"
 
 namespace {
@@ -62,6 +64,7 @@ enum MenuId : UINT {
     ID_PROGRAM_BASE = 1000,
 };
 const UINT kProgramIdBlock = 8;
+const UINT kProgramExpand = 6;
 const UINT kProgramRemove = 7;
 
 struct App {
@@ -78,7 +81,8 @@ struct App {
     std::wstring focusedExe;            // focused program, lower-case file name ("" for ourselves)
     std::wstring lastProgram;           // last focused program that is neither us nor the shell
     bool lastProgramFullscreen = false; // its window covered the whole screen, as a game's does
-    std::vector<std::wstring> menuPrograms;   // the programs the open menu's id blocks stand for
+    std::vector<std::wstring> menuPrograms;   // the programs the open panel's id blocks stand for
+    std::wstring expandedProgram;       // the program whose choices the panel shows ("" none)
 
     bool nvidiaPresent = false;         // an NVIDIA driver that can hold the refresh floor
     core::FocusHold floorHold{kFloorEngageDelayMs, kFloorReleaseDelayMs};
@@ -132,19 +136,34 @@ void Notify(const std::wstring& text, bool warning = false) {
     Shell_NotifyIconW(NIM_MODIFY, &g.tray);
 }
 
-void ShowDialog(const std::wstring& text) {
-    Log(L"dialog: %ls", text.c_str());
-    MessageBoxW(nullptr, text.c_str(), kAppName, MB_OK | MB_SETFOREGROUND | MB_ICONINFORMATION);
+void ShowDialog(const std::wstring& title, const std::wstring& body) {
+    Log(L"dialog: %ls. %ls", title.c_str(), body.c_str());
+    ui::Dialog dialog;
+    dialog.title = title;
+    dialog.body = body;
+    dialog.yes = L"Got it";
+    ui::RunDialog(g.instance, dialog);
 }
 
-// A question with Yes and No. VRRDEFLICKER_TEST_ANSWER (yes or no) answers it without
+// A question with two buttons. VRRDEFLICKER_TEST_ANSWER (yes or no) answers it without
 // showing it, for the end-to-end test.
-bool AskYesNo(const std::wstring& text, bool warning = false) {
-    Log(L"question: %ls", text.c_str());
+bool AskYesNo(const std::wstring& title, const std::wstring& body, const std::wstring& yesText, const std::wstring& noText,
+              bool warning = false) {
+    Log(L"question: %ls %ls", title.c_str(), body.c_str());
     wchar_t test[8] = L"";
     bool yes;
-    if (GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_ANSWER", test, 8) && test[0]) yes = test[0] == L'y';
-    else yes = MessageBoxW(nullptr, text.c_str(), kAppName, MB_YESNO | MB_SETFOREGROUND | (warning ? MB_ICONWARNING : MB_ICONQUESTION)) == IDYES;
+    if (GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_ANSWER", test, 8) && test[0]) {
+        yes = test[0] == L'y';
+    } else {
+        ui::ClosePanel();
+        ui::Dialog dialog;
+        dialog.title = title;
+        dialog.body = body;
+        dialog.yes = yesText;
+        dialog.no = noText;
+        dialog.warning = warning;
+        yes = ui::RunDialog(g.instance, dialog);
+    }
     Log(L"answer: %ls", yes ? L"yes" : L"no");
     return yes;
 }
@@ -249,18 +268,20 @@ std::wstring FloorShortText(const core::Floor& floor) {
     return (floor.mode == core::FloorMode::Steady ? L"steady " : L"never below ") + std::to_wstring(FloorHzHere(floor)) + L" Hz";
 }
 
-// The same with what it means for the user, for the menu.
-std::wstring FloorMenuText(const core::Floor& floor) {
+// A floor choice as the panel shows it: what it is, and what it means for the user.
+void FloorChoiceText(const core::Floor& floor, std::wstring* title, std::wstring* text) {
     std::wstring hz = std::to_wstring(FloorHzHere(floor));
+    *title = (floor.mode == core::FloorMode::Steady ? L"Steady " : L"Never below ") + hz + L" Hz";
     switch (floor.mode) {
-    case core::FloorMode::Steady: return L"Steady " + hz + L" Hz: no flicker, no VRR (best for desktop programs)";
+    case core::FloorMode::Steady: *text = L"No flicker at all. VRR pauses while it is in front. Best for desktop programs."; break;
     case core::FloorMode::Game:
-        if (LfcActive()) return L"Never below " + hz + L" Hz: VRR keeps working (for games that still flicker, e.g. on loading screens)";
-        return L"Never below " + hz + L" Hz: VRR keeps working (best for games)";
-    case core::FloorMode::Strong: return L"Never below " + hz + L" Hz: less flicker, VRR only above " + hz + L" fps";
-    case core::FloorMode::Custom: return L"Never below " + hz + L" Hz (set by hand in the program list)";
+        *text = LfcActive() ? L"For games that still flicker, for example on loading screens. VRR keeps working above " + hz +
+                                  L" fps; below that, frames are doubled again."
+                            : L"Best for games. VRR keeps working; the refresh rate just cannot drop low enough to flicker.";
+        break;
+    case core::FloorMode::Strong: *text = L"Less flicker than the game choice, but VRR only works above " + hz + L" fps."; break;
+    case core::FloorMode::Custom: *text = L"Set by hand in the program list file."; break;
     }
-    return L"";
 }
 
 void SetNvidiaFix(bool enabled) {
@@ -516,38 +537,78 @@ void RunLfcHelper(bool on) {
     }
 }
 
-// The menu item: explains what will happen, and asks.
+// What goes wrong without "Fix flicker in games near 60 fps", with this display's numbers
+// where they are known.
+std::wstring LfcProblemText() {
+    core::DoublingPoint own = OwnDoubling();
+    if (!FloorChoices() || !g.display.ownMinHz || !own.starts)
+        return L"Your display can refresh far more slowly than 60 Hz, but the NVIDIA driver already starts showing every frame "
+               L"twice (frame doubling) when a game drops a little below 60 fps. A game running around there makes the screen keep "
+               L"jumping between about 55 Hz and 110 Hz, and OLED and VA panels show every jump as a change in brightness.";
+    std::wstring text = L"Your " + std::to_wstring(g.display.modeHz) + L" Hz display can refresh as slowly as " +
+                        std::to_wstring(g.display.ownMinHz) + L" Hz, but the NVIDIA driver already starts showing every frame twice "
+                        L"(frame doubling) when a game drops below " + Fps(own.starts) + L" fps";
+    if (Fps(own.stops) != Fps(own.starts)) text += L", and only stops again above " + Fps(own.stops) + L" fps";
+    return text + L". A game running around there makes the screen keep jumping between about " + Fps(own.starts) + L" Hz and " +
+           Fps(own.starts * 2) + L" Hz, and OLED and VA panels show every jump as a change in brightness.";
+}
+
+// "48 fps", or words when the display's minimum is not known.
+std::wstring LfcMinimumText() {
+    return FloorChoices() && g.display.ownMinHz ? std::to_wstring(g.display.ownMinHz) + L" fps" : L"the display's own lowest refresh rate";
+}
+
+// The short version, for the switch in the panel.
+void LfcPanelText(std::wstring* text, std::wstring* detail) {
+    core::DoublingPoint own = OwnDoubling();
+    std::wstring minimum = LfcMinimumText();
+    if (FloorChoices() && g.display.ownMinHz && own.starts)
+        *text = L"For games that flicker at around " + OwnDoublingText() + L". Your display can go down to " +
+                std::to_wstring(g.display.ownMinHz) + L" Hz, but the NVIDIA driver already starts doubling frames below " +
+                Fps(own.starts) + L" fps, so near that point the screen keeps jumping between two refresh rates. This makes the "
+                L"driver double frames only below " + minimum + L".";
+    else
+        *text = L"For games that flicker at around 50 to 60 fps. The NVIDIA driver starts doubling frames there, long before "
+                L"the display's lowest refresh rate, so the screen keeps jumping between two refresh rates. This makes the driver "
+                L"double frames only below " + minimum + L".";
+    *detail = L"\x2022 Applies to all games, also while this app is closed\n"
+              L"\x2022 Needs administrator rights; screens go black for a few seconds while the driver restarts\n"
+              L"\x2022 A game that dips below " + minimum + L" can still flicker at that point";
+}
+
+// The switch in the panel: explains what will happen, and asks.
 void OnLfcCommand() {
     if (g.lfcBusy) { Notify(L"The driver setting is still being changed. This takes a few seconds."); return; }
     g.lfc = lfc::Read();
     if (!g.lfc.adapters) { Notify(L"No NVIDIA graphics card was found, so there is no driver setting to change.", true); return; }
     std::wstring range = OwnDoublingText();
-    std::wstring minimum = FloorChoices() && g.display.ownMinHz ? std::to_wstring(g.display.ownMinHz) : L"";
+    std::wstring minimum = LfcMinimumText();
     if (LfcActive()) {
-        if (!AskYesNo(L"Go back to the NVIDIA driver's own frame doubling?\n\n"
+        if (!AskYesNo(L"Go back to the NVIDIA driver's own frame doubling?",
                       L"Games running at " + range + L" can flicker again.\n\n"
                       L"Windows asks for administrator permission, and all screens go black for a few seconds while the "
-                      L"graphics driver restarts. Close running games and videos first.\n\nUndo the setting now?")) return;
+                      L"graphics driver restarts. Close running games and videos first.",
+                      L"Undo the setting", L"Keep it", true)) return;
         RunLfcHelper(false);
         return;
     }
-    std::wstring display = minimum.empty() || !OwnDoubling().starts
-        ? L"On most fast displays the NVIDIA driver starts showing every frame twice at about 60 fps, long before the "
-          L"display's own lowest refresh rate."
-        : L"Your " + std::to_wstring(g.display.modeHz) + L" Hz display can go down to " + minimum + L" Hz, but the NVIDIA driver "
-          L"starts showing every frame twice when a game drops below " + Fps(OwnDoubling().starts) + L" fps, and only stops again above " +
-          Fps(OwnDoubling().stops) + L" fps.";
-    std::wstring after = minimum.empty() ? L"only below the display's own lowest refresh rate, where it is needed"
-                                         : L"only below " + minimum + L" fps, where it is needed";
-    if (!AskYesNo(L"Fix flicker in games near 60 fps\n\n" + display + L" A game running near that keeps jumping between two "
-                  L"refresh rates, about one and two times its frame rate, and an OLED panel shows every jump as a change in brightness.\n\n"
-                  L"This changes a hidden setting of the graphics driver so that it doubles frames " + after + L".\n\n"
+    if (!AskYesNo(L"Fix flicker in games near 60 fps?",
+                  L"## What it does\n\n" + LfcProblemText() + L"\n\n"
+                  L"This changes a hidden setting of the graphics driver (vrrFrameSplitBehavior) so that it doubles frames only below " +
+                  minimum + L", where the display really needs it. Between " + minimum + L" and 60 fps the refresh rate then simply "
+                  L"follows the game, without jumps.\n\n"
+                  L"## When to use it\n\n"
+                  L"When a game flickers while it runs at around " + range + L", for example a game capped at 60 fps that dips "
+                  L"below that now and then. Games that stay well above 60 fps do not need it. For flicker in desktop programs, use the program list instead.\n\n"
+                  L"## Trade-offs\n\n"
                   L"\x2022 It applies to all games and programs, also while this app is closed.\n"
-                  L"\x2022 Windows asks for administrator permission.\n"
-                  L"\x2022 The graphics driver restarts: all screens go black for a few seconds. Close running games and videos first.\n"
-                  L"\x2022 You can undo it here at any time. A driver update can reset it; the app tells you when that happens.\n"
-                  L"\x2022 The setting is not documented by NVIDIA. It comes from public analysis of the driver.\n\n"
-                  L"Change the setting now?")) return;
+                  L"\x2022 Windows asks for administrator permission, and the graphics driver restarts: all screens go black for a few "
+                  L"seconds. Close running games and videos first.\n"
+                  L"\x2022 A game that dips below " + minimum + L" still gets frame doubling there, and can flicker at that point.\n"
+                  L"\x2022 NVIDIA does not document this setting; it comes from public analysis of the driver. A driver update can "
+                  L"reset it, and the app tells you when that happens.\n"
+                  L"\x2022 You can undo it here at any time.",
+                  L"Change the setting", L"Not now", true)) return;
     RunLfcHelper(true);
 }
 
@@ -589,11 +650,12 @@ void OnLfcDone(int result) {
         const core::App* app = g.config.FindApp(exe);
         names += L"\n\x2022 " + exe + L" (" + FloorShortText(app->floor) + L")";
     }
-    if (!AskYesNo(done + L"\n\n"
+    if (!AskYesNo(L"Take games with a floor off the list?",
+                  done + L"\n\n"
                   L"These programs on your list keep the refresh rate above a floor while they have focus:" + names + L"\n\n"
                   L"Below its floor the driver has to double frames again, so for these programs the switching comes back at the floor's "
-                  L"rate instead of " + minimum + L".\n\nTake them off the list? You can add a game back if it still flickers, for "
-                  L"example on loading screens."))
+                  L"rate instead of " + minimum + L".\n\nYou can add a game back if it still flickers, for example on loading screens.",
+                  L"Take them off", L"Keep them"))
         return;
     g.config.ReloadAppsIfChanged();
     auto& apps = g.config.apps;
@@ -605,127 +667,217 @@ void OnLfcDone(int result) {
     UpdateState();
 }
 
-// ---------------------------------------------------------------- menu
+// ---------------------------------------------------------------- control panel
 
-// The submenu for one listed program: how far the refresh rate may drop while it has focus,
-// and taking it off the list. `block` is its place in g.menuPrograms.
-// One of a group of choices; the chosen one gets the round mark of a radio button.
-void AppendChoice(HMENU menu, UINT id, const std::wstring& text, bool chosen) {
-    MENUITEMINFOW item = {};
-    item.cbSize = sizeof item;
-    item.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_STRING;
-    item.fType = MFT_STRING | MFT_RADIOCHECK;
-    item.fState = chosen ? MFS_CHECKED : MFS_UNCHECKED;
-    item.wID = id;
-    item.dwTypeData = const_cast<wchar_t*>(text.c_str());
-    InsertMenuItemW(menu, (UINT)GetMenuItemCount(menu), TRUE, &item);
-}
-
-HMENU ProgramMenu(size_t block, const core::App& app, bool withHotkey) {
-    HMENU menu = CreatePopupMenu();
+// The panel's rows for one listed program. Expanded, they include its choices and the way
+// off the list. `block` is its place in g.menuPrograms.
+void AddProgramRows(std::vector<ui::Item>& items, size_t block, const core::App& app) {
     UINT base = ID_PROGRAM_BASE + (UINT)block * kProgramIdBlock;
+    bool expanded = app.exe == g.expandedProgram;
+    ui::Item row;
+    row.kind = ui::Kind::Program;
+    row.id = base + kProgramExpand;
+    row.title = app.exe;
     if (FloorChoices()) {
-        std::wstring range = L"While it has focus, on your " + std::to_wstring(g.display.modeHz) + L" Hz display";
-        if (g.display.ownMinHz) range += L" (which can go down to " + std::to_wstring(g.display.ownMinHz) + L" Hz)";
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, (range + L":").c_str());
-        if (LfcActive() && app.floor.mode != core::FloorMode::Steady)
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"(With \"Fix flicker in games near 60 fps\" on, frames are doubled again below this floor)");
+        row.text = FloorShortText(app.floor);
+        row.text[0] = towupper(row.text[0]);
+    }
+    else if (NvidiaFixOn() || AmdFixOn()) row.text = L"Flicker fixed while it is in front";
+    else row.text = L"Not fixed: the fix is switched off";
+    if (app.exe == g.lastProgram) {
+        row.badge = L"Just used";
+        row.tone = ui::Tone::Good;
+    }
+    row.on = expanded;
+    items.push_back(row);
+    if (!expanded) return;
+
+    if (FloorChoices()) {
+        ui::Item caption;
+        caption.kind = ui::Kind::Caption;
+        caption.sub = true;
+        caption.text = L"While it is in front, your " + std::to_wstring(g.display.modeHz) + L" Hz display";
+        if (g.display.ownMinHz) caption.text += L" (lowest " + std::to_wstring(g.display.ownMinHz) + L" Hz)";
+        caption.text += L" runs:";
+        items.push_back(caption);
+        auto choice = [&](const core::Floor& floor, UINT id, bool chosen) {
+            ui::Item item;
+            item.kind = ui::Kind::Choice;
+            item.sub = true;
+            item.id = id;
+            item.on = chosen;
+            FloorChoiceText(floor, &item.title, &item.text);
+            items.push_back(item);
+        };
         for (core::FloorMode mode : { core::FloorMode::Steady, core::FloorMode::Game, core::FloorMode::Strong }) {
             bool chosen = app.floor.mode == mode;
             if (!chosen && mode != core::FloorMode::Steady && !FloorUseful(mode)) continue;   // would change nothing on this display
-            AppendChoice(menu, base + (UINT)mode, FloorMenuText({ mode, 0 }), chosen);
+            choice({ mode, 0 }, base + (UINT)mode, chosen);
         }
-        if (app.floor.mode == core::FloorMode::Custom) AppendChoice(menu, 0, FloorMenuText(app.floor), true);
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (app.floor.mode == core::FloorMode::Custom) choice(app.floor, 0, true);
     }
-    std::wstring remove = L"Remove from the list";
-    if (withHotkey) remove += L"\t" + HotkeyText();
-    AppendMenuW(menu, MF_STRING, base + kProgramRemove, remove.c_str());
-    return menu;
+    ui::Item remove;
+    remove.kind = ui::Kind::Action;
+    remove.sub = true;
+    remove.id = base + kProgramRemove;
+    remove.action = L"Remove from list";
+    remove.tone = ui::Tone::Warn;
+    items.push_back(remove);
 }
 
-void ShowMenu() {
-    static bool open = false;
-    if (open) return;
-    open = true;
-
-    HMENU menu = CreatePopupMenu();
-    auto note = [menu](const std::wstring& text) { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text.c_str()); };
+ui::Panel BuildPanel() {
+    ui::Panel panel;
+    panel.title = kAppName;
     const auto& apps = g.config.apps;
-    note(L"Watching " + std::to_wstring(apps.size()) + (apps.size() == 1 ? L" program" : L" programs"));
-    if (!g.nvidiaPresent && !g.amdPresent) note(L"No NVIDIA or AMD driver found: nothing to fix flicker with");
-    if (g.config.hotkey.key && !g.hotkeyOk) note(L"Hotkey " + HotkeyText() + L" is taken by another program");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    std::wstring count = std::to_wstring(apps.size()) + (apps.size() == 1 ? L" program" : L" programs");
+    if (!g.nvidiaPresent && !g.amdPresent) {
+        panel.status = L"No NVIDIA or AMD driver found, so there is nothing to fix flicker with";
+        panel.statusTone = ui::Tone::Warn;
+    } else if (g.lfcBusy) {
+        panel.status = L"Changing the driver setting\x2026";
+        panel.statusTone = ui::Tone::Muted;
+    } else if (!NvidiaFixOn() && !AmdFixOn()) {
+        panel.status = L"Off: switch on a fix below to use it";
+        panel.statusTone = ui::Tone::Warn;
+    } else {
+        panel.status = L"On, watching " + count;
+        panel.statusTone = ui::Tone::Good;
+    }
+    std::vector<ui::Item>& items = panel.items;
+    auto add = [&](ui::Kind kind, const std::wstring& title, const std::wstring& text = L"", UINT id = 0) -> ui::Item& {
+        ui::Item item;
+        item.kind = kind;
+        item.title = title;
+        item.text = text;
+        item.id = id;
+        items.push_back(item);
+        return items.back();
+    };
+    std::wstring hotkeyTip = g.hotkeyOk ? L"Tip: press " + HotkeyText() + L" in any program to add it or take it off the list." : L"";
+    if (g.config.hotkey.key && !g.hotkeyOk)
+        add(ui::Kind::Note, L"", L"The hotkey " + HotkeyText() + L" is taken by another program. Change it in settings.ini.").tone = ui::Tone::Warn;
 
+    // the program the user was just in, when it is not listed yet: one click to add it
+    const core::App* last = g.config.FindApp(g.lastProgram);
+    if (!g.lastProgram.empty() && !last) {
+        add(ui::Kind::Section, L"Just used");
+        ui::Item& hero = add(ui::Kind::Hero, g.lastProgram,
+                             L"Not on your list, so its flicker is not fixed." +
+                                 std::wstring(g.lastProgramFullscreen && FloorChoices()
+                                                  ? L" It ran fullscreen, so it is added as a game and keeps VRR."
+                                                  : L""),
+                             ID_TOGGLE_PROGRAM);
+        hero.action = L"Add to list";
+        hero.detail = hotkeyTip;
+    }
+
+    add(ui::Kind::Section, L"Programs on your list (" + std::to_wstring(apps.size()) + L")");
     g.menuPrograms.clear();
     for (const core::App& app : apps) g.menuPrograms.push_back(app.exe);
-    std::wstring hotkey = g.hotkeyOk ? L"\t" + HotkeyText() : L"";
-    const core::App* last = g.config.FindApp(g.lastProgram);
-    if (last && FloorChoices())   // the program the user was just in: its choices are one click away
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)ProgramMenu((size_t)(last - apps.data()), *last, g.hotkeyOk),
-                    (last->exe + L": " + FloorShortText(last->floor)).c_str());
-    else if (last) AppendMenuW(menu, MF_STRING, ID_TOGGLE_PROGRAM, (L"Remove " + g.lastProgram + L" from the list" + hotkey).c_str());
-    else if (!g.lastProgram.empty()) AppendMenuW(menu, MF_STRING, ID_TOGGLE_PROGRAM, (L"Add " + g.lastProgram + L" to the list" + hotkey).c_str());
-
-    if (FloorChoices() && !apps.empty()) {
-        HMENU all = CreatePopupMenu();
-        for (size_t i = 0; i < apps.size(); i++)
-            AppendMenuW(all, MF_POPUP, (UINT_PTR)ProgramMenu(i, apps[i], false), (apps[i].exe + L"\t" + FloorShortText(apps[i].floor)).c_str());
-        AppendMenuW(all, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(all, MF_STRING, ID_EDIT_LIST, L"Edit the list as text...");
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)all, L"Listed programs");
+    if (apps.empty()) {
+        add(ui::Kind::Note, L"", L"Nothing on the list yet. Click into a program that flickers, then open this panel again to add it.");
     } else {
-        AppendMenuW(menu, MF_STRING, ID_EDIT_LIST, L"Edit program list...");
+        if (last) AddProgramRows(items, (size_t)(last - apps.data()), *last);   // the one just used comes first
+        for (size_t i = 0; i < apps.size(); i++)
+            if (&apps[i] != last) AddProgramRows(items, i, apps[i]);
     }
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (last || g.lastProgram.empty()) {
+        if (!hotkeyTip.empty()) add(ui::Kind::Note, L"", hotkeyTip);
+    }
 
-    // One switch per graphics driver found; the vendor is only named when there are two.
+    // one switch per graphics driver found; the vendor is only named when there are two
+    if (g.nvidiaPresent || g.amdPresent || g.lfc.adapters) add(ui::Kind::Section, L"Flicker fixes");
     bool both = g.nvidiaPresent && g.amdPresent;
-    if (g.nvidiaPresent)
-        AppendMenuW(menu, MF_STRING | (g.config.nvidiaFloor ? MF_CHECKED : 0), ID_NVIDIA_FIX,
-                    both ? L"NVIDIA: fix flicker for listed programs" : L"Fix flicker for listed programs");
-    if (g.amdPresent)
-        AppendMenuW(menu, MF_STRING | (g.config.amdFix ? MF_CHECKED : 0), ID_AMD_FIX,
-                    both ? L"AMD: fix flicker for listed programs (switches FreeSync off)"
-                         : L"Fix flicker for listed programs (switches FreeSync off)");
-    if (g.lfc.adapters) {
-        std::wstring text = L"Fix flicker in games near 60 fps...";
-        if (g.lfcBusy) text = L"Fix flicker in games near 60 fps: changing the driver setting...";
-        else if (g.config.lfcFix && !LfcActive()) text = L"Fix flicker in games near 60 fps: reset by a driver update, click to set again...";
-        AppendMenuW(menu, MF_STRING | (LfcActive() && !g.lfcBusy ? MF_CHECKED : 0) | (g.lfcBusy ? MF_GRAYED : 0), ID_LFC_FIX, text.c_str());
+    if (g.nvidiaPresent) {
+        ui::Item& item = add(ui::Kind::Toggle, both ? L"NVIDIA: fix flicker for listed programs" : L"Fix flicker for listed programs",
+                             L"While a listed program is in front, the refresh rate is held up so the screen cannot dim and brighten. "
+                             L"G-SYNC stays on and the screen never goes black.",
+                             ID_NVIDIA_FIX);
+        item.on = g.config.nvidiaFloor;
+        item.enabled = !g.lfcBusy;
     }
-    if (g.nvidiaPresent || g.amdPresent || g.lfc.adapters) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (g.amdPresent) {
+        ui::Item& item = add(ui::Kind::Toggle, both ? L"AMD: fix flicker for listed programs" : L"Fix flicker for listed programs",
+                             L"While a listed program is in front, FreeSync is switched off, and back on a few seconds after. "
+                             L"The screen may go black for a moment at each switch.",
+                             ID_AMD_FIX);
+        item.on = g.config.amdFix;
+        item.badge = L"Experimental";
+    }
+    if (g.lfc.adapters) {
+        ui::Item& item = add(ui::Kind::Toggle, L"Fix flicker in games near 60 fps", L"", ID_LFC_FIX);
+        LfcPanelText(&item.text, &item.detail);
+        item.on = LfcActive();
+        item.badge = L"Experimental";
+        if (g.lfcBusy) {
+            item.badge = L"Changing\x2026";
+            item.tone = ui::Tone::Muted;
+            item.enabled = false;
+        } else if (g.config.lfcFix && !LfcActive()) {
+            item.badge = L"Reset by a driver update";
+            item.tone = ui::Tone::Warn;
+        }
+    }
 
-    AppendMenuW(menu, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, L"Start with Windows");
-    AppendMenuW(menu, MF_STRING, ID_OPEN_LOG, L"Open log");
-    AppendMenuW(menu, MF_STRING, ID_EXIT, L"Exit");
+    add(ui::Kind::Section, L"General");
+    add(ui::Kind::Toggle, L"Start with Windows", L"Starts quietly in the tray when you sign in.", ID_AUTOSTART).on = AutostartEnabled();
 
-    POINT cursor;
-    GetCursorPos(&cursor);
-    SetForegroundWindow(g.window);   // otherwise the menu does not close on a click elsewhere
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, g.window, nullptr);
-    PostMessageW(g.window, WM_NULL, 0, 0);
-    DestroyMenu(menu);   // takes the submenus with it
-    open = false;
+    add(ui::Kind::Link, L"Edit list as text", L"", ID_EDIT_LIST);
+    add(ui::Kind::Link, L"Open log", L"", ID_OPEN_LOG);
+    add(ui::Kind::Link, L"Quit", L"", ID_EXIT);
+    return panel;
 }
 
-// A click in a program's submenu. The program is looked up by name: the list may have
-// changed since the menu was built.
+void RefreshPanel() {
+    if (ui::PanelOpen()) ui::RefreshPanel(BuildPanel());
+}
+
+// Without Direct2D (never on Windows 10 and 11, but just in case): a plain menu with the
+// way to the log and out.
+void ShowFallbackMenu() {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_EDIT_LIST, L"Edit program list...");
+    AppendMenuW(menu, MF_STRING, ID_OPEN_LOG, L"Open log");
+    AppendMenuW(menu, MF_STRING, ID_EXIT, L"Exit");
+    POINT cursor;
+    GetCursorPos(&cursor);
+    SetForegroundWindow(g.window);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, g.window, nullptr);
+    PostMessageW(g.window, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+}
+
+void ShowPanel() {
+    g.config.ReloadAppsIfChanged();
+    // the program the user was just in opens with its choices showing
+    g.expandedProgram = g.config.FindApp(g.lastProgram) ? g.lastProgram : L"";
+    NOTIFYICONIDENTIFIER icon = { sizeof icon, g.window, 1, {} };
+    RECT rect = {};
+    if (FAILED(Shell_NotifyIconGetRect(&icon, &rect))) rect = {};
+    if (!ui::OpenPanel(g.window, g.instance, BuildPanel(), rect)) ShowFallbackMenu();
+}
+
+// A click on a program's row or one of its choices. The program is looked up by name: the
+// list may have changed since the panel was built.
 void OnProgramCommand(UINT id) {
     size_t block = (id - ID_PROGRAM_BASE) / kProgramIdBlock;
     UINT action = (id - ID_PROGRAM_BASE) % kProgramIdBlock;
     if (block >= g.menuPrograms.size()) return;
     const std::wstring& exe = g.menuPrograms[block];
     if (!g.config.FindApp(exe)) return;
-    if (action == kProgramRemove) ToggleProgram(exe, false);
+    if (action == kProgramExpand) g.expandedProgram = g.expandedProgram == exe ? L"" : exe;
+    else if (action == kProgramRemove) ToggleProgram(exe, false);
     else if (action <= (UINT)core::FloorMode::Strong) SetProgramFloor(exe, (core::FloorMode)action);
 }
 
 void OnCommand(UINT id) {
     if (id >= ID_PROGRAM_BASE) { OnProgramCommand(id); return; }
     switch (id) {
-    case ID_TOGGLE_PROGRAM: ToggleProgram(g.lastProgram, g.lastProgramFullscreen); break;
-    case ID_EDIT_LIST: OpenInNotepad(g.config.appsPath); break;
+    case ID_TOGGLE_PROGRAM:
+        ToggleProgram(g.lastProgram, g.lastProgramFullscreen);
+        if (g.config.FindApp(g.lastProgram)) g.expandedProgram = g.lastProgram;
+        break;
+    case ID_EDIT_LIST: ui::ClosePanel(); OpenInNotepad(g.config.appsPath); break;
     case ID_NVIDIA_FIX:
         SetNvidiaFix(!g.config.nvidiaFloor);
         UpdateState();
@@ -736,8 +888,8 @@ void OnCommand(UINT id) {
         break;
     case ID_LFC_FIX: OnLfcCommand(); break;
     case ID_AUTOSTART: SetAutostart(!AutostartEnabled()); break;
-    case ID_OPEN_LOG: OpenInNotepad(g.config.logPath); break;
-    case ID_EXIT: DestroyWindow(g.window); break;
+    case ID_OPEN_LOG: ui::ClosePanel(); OpenInNotepad(g.config.logPath); break;
+    case ID_EXIT: ui::ClosePanel(); DestroyWindow(g.window); break;
     }
 }
 
@@ -758,7 +910,11 @@ void ReleaseEverything() {
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_TRAY:
-        if (LOWORD(lParam) == WM_RBUTTONUP || LOWORD(lParam) == WM_LBUTTONUP) ShowMenu();
+        // a click on the icon opens the panel, and closes it when it is open
+        if (LOWORD(lParam) == WM_RBUTTONUP || LOWORD(lParam) == WM_LBUTTONUP) {
+            if (ui::PanelOpen()) ui::ClosePanel();
+            else if (!ui::PanelJustClosed()) ShowPanel();
+        }
         if (LOWORD(lParam) == NIN_BALLOONUSERCLICK && g.balloonReapplies) {
             g.balloonReapplies = false;
             OnLfcCommand();
@@ -766,13 +922,19 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         return 0;
     case WM_LFC_DONE:
         OnLfcDone((int)wParam);
+        RefreshPanel();
         return 0;
     case WM_COMMAND:
         OnCommand(LOWORD(wParam));
+        RefreshPanel();
         return 0;
     case WM_HOTKEY:
         ReadFocus();
         ToggleProgram(g.focusedExe, LooksLikeGame(g.focusedWindow), true);
+        RefreshPanel();
+        return 0;
+    case WM_KEYDOWN:   // the test helper's keys, for the panel
+        ui::PanelKey((UINT)wParam);
         return 0;
     case WM_TIMER:
         OnTimer(wParam);
@@ -827,23 +989,24 @@ bool CreateTrayWindow() {
 }
 
 void ShowWelcome() {
-    std::wstring text = L"VRR De-Flickerer now runs in the system tray, next to the clock.\n\n";
+    std::wstring text = L"It lives in the system tray, next to the clock. Click its icon to open the control panel.\n\n## How to use it\n\n";
     if (g.hotkeyOk)
-        text += L"\x2022 Click into a program or game that flickers and press " + HotkeyText() + L" to add it to the list. "
-                L"Press it again to remove it. A few common programs are on the list already.\n";
+        text += L"\x2022 Click into a program or game that flickers and press " + HotkeyText() + L" to add it to your list. "
+                L"Press it again to take it off. A few common programs are on the list already.\n";
+    else
+        text += L"\x2022 Click into a program or game that flickers, then open the control panel and add it to your list.\n";
     if (g.nvidiaPresent)
-        text += L"\x2022 NVIDIA card found: while a listed program has focus, the refresh rate is held steady. "
-                L"G-SYNC stays on and the screen does not blank.\n"
-                L"\x2022 Games are treated differently, so they keep VRR: the refresh rate may still follow the game, it just "
-                L"cannot drop low enough to flicker. A program you add while it runs fullscreen is taken for a game. "
-                L"The tray menu shows the choice for every program and lets you change it.\n";
+        text += L"\x2022 NVIDIA card found: while a listed program is in front, its refresh rate is held steady. "
+                L"G-SYNC stays on and the screen never goes black.\n"
+                L"\x2022 Games keep VRR: a program you add while it runs fullscreen counts as a game, and its refresh rate only gets a "
+                L"floor, low enough for VRR and high enough not to flicker. The control panel lets you change this per program.\n";
     if (g.amdPresent)
-        text += L"\x2022 AMD card found: to use the fix, right-click the tray icon and tick \"Fix flicker for listed programs\". "
-                L"FreeSync is then off while a listed program has focus, and the screen may blank briefly at each switch.\n";
+        text += L"\x2022 AMD card found: to use the fix, open the control panel and switch on \"Fix flicker for listed programs\". "
+                L"FreeSync is then off while a listed program is in front, and the screen may go black briefly at each switch.\n";
     if (!g.nvidiaPresent && !g.amdPresent)
         text += L"\x2022 No NVIDIA or AMD graphics driver was found on this PC, so there is nothing to fix flicker with.\n";
-    text += L"\x2022 Right-click the tray icon for the program list and the other options.";
-    ShowDialog(text);
+    if (!text.empty() && text.back() == L'\n') text.pop_back();
+    ShowDialog(L"VRR De-Flickerer is running", text);
 }
 
 // Finds the drivers and puts right whatever an earlier run left behind.
@@ -877,7 +1040,7 @@ void LogRunCost() {
 int RunApp() {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        ShowDialog(L"VRR De-Flickerer is already running. Look for its icon in the system tray, next to the clock.");
+        ShowDialog(L"VRR De-Flickerer is already running", L"Look for its icon in the system tray, next to the clock, and click it to open the control panel.");
         return 0;
     }
     g.config.LoadSettings();
