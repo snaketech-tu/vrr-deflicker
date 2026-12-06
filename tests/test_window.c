@@ -4,9 +4,9 @@
  *                                        "fullscreen" makes it cover the screen as a game does
  *   test_window.exe hotkey               deliver the app's hotkey message to the tray app
  *   test_window.exe quit                 ask the tray app to exit cleanly
- *   test_window.exe menu                 open the tray app's menu, as a right-click on its icon does
- *   test_window.exe key <virtual key>    press a key in the open menu (40 down, 39 right, 13 Enter, 27 Esc)
- *   test_window.exe command <id>         send the tray app a menu command, as a click on that item does
+ *   test_window.exe menu                 open the tray app's control panel, as a click on its icon does
+ *   test_window.exe key <virtual key>    press a key in the open panel (40 down, 38 up, 13 Enter, 27 Esc)
+ *   test_window.exe command <id>         send the tray app a command, as a click in its panel does
  * Built under several names (flickertest.exe, chrome.exe, ...) so the app sees different programs. */
 #include <windows.h>
 #include <stdlib.h>
