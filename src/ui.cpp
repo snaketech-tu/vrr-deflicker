@@ -4,6 +4,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 
 #include "util.h"
