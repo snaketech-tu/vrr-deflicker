@@ -42,3 +42,5 @@ private:
 
 bool AutostartEnabled();
 void SetAutostart(bool enabled);
+// If "Start with Windows" is on but points at another copy or place of the exe, points it here.
+void RefreshAutostart();

@@ -129,7 +129,7 @@ inline std::wstring FormatAppList(const std::vector<App>& apps, unsigned minHz =
         L"# Changes are picked up automatically when you save this file.\r\n"
         L"#\r\n"
         L"# NVIDIA only: a word after the name says how far the refresh rate may drop while that\r\n"
-        L"# program has focus. The tray menu sets it for you.\r\n"
+        L"# program has focus. The control panel (click the tray icon) sets it for you.\r\n"
         L"#   (nothing)  steady: the display stays at its full rate. Best for desktop programs.\r\n"
         L"#   game       never below half the full rate. VRR keeps working. Best for games.\r\n"
         L"#   strong     never below three quarters of the full rate. For games that still flicker.\r\n"

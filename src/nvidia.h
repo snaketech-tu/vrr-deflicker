@@ -14,9 +14,16 @@
 
 namespace nvidia {
 
-// True if an NVIDIA driver is installed, answers, and has the per-display adaptive sync
-// functions the floor needs.
-bool Available();
+// Whether the NVIDIA driver can hold the floor. Asks the driver each time (it is called at
+// start and when the displays change, so a driver installed or updated while the app runs
+// is picked up).
+enum class Status {
+    Ready,          // installed, answers, and has the per-display adaptive sync functions
+    NoDriver,       // nvapi64.dll is not there: no NVIDIA card, or its driver is not installed
+    TooOld,         // the driver predates the per-display adaptive sync functions
+    NotAnswering,   // the library is there but did not start (NvAPI_Initialize failed)
+};
+Status Probe();
 
 // Puts the floor on every display that is in G-SYNC mode and appends those displays' ids to
 // `ids`. `floor` says how far each display's refresh rate may drop (core::FloorHz). Called
