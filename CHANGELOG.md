@@ -2,6 +2,16 @@
 
 All notable changes to VRR De-Flickerer. Versions follow [semantic versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-08
+
+### Fixed
+- The control panel no longer warns "An AMD graphics card was found, but its driver does not
+  offer ... ADLX" on PCs without an AMD graphics card. It came from the graphics built into
+  AMD Ryzen CPUs, which many PCs have switched off or unused next to an NVIDIA card. Now only
+  graphics that a display is connected to count, switched-off graphics are ignored, and the
+  AMD note never shows while the NVIDIA fix works.
+- The log says for each graphics card whether it drives a display or is switched off.
+
 ## [1.1.0] - 2026-12-08
 
 ### New
@@ -49,5 +59,6 @@ First public release.
 - AMD, opt-in and experimental: FreeSync switched off while a listed program has focus.
 - Hotkey Ctrl+Alt+Shift+V to add or remove the focused program; `apps.txt` program list.
 
+[1.1.1]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/snaketech-tu/vrr-deflicker/releases/tag/v1.0.0
