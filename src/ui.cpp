@@ -4,6 +4,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 
 #include "util.h"
@@ -77,6 +78,20 @@ struct Graphics {
     HRESULT(WINAPI* setWindowAttribute)(HWND, DWORD, LPCVOID, DWORD) = nullptr;
 };
 Graphics gfx;
+
+// The DPI of the screen a window is on. GetDpiForWindow is looked up at run time, so the exe
+// also starts on Windows 10 releases before 1607, which do not have it.
+UINT WindowDpi(HWND window) {
+    typedef UINT(WINAPI * GetDpiForWindowFn)(HWND);
+    static GetDpiForWindowFn getDpi = (GetDpiForWindowFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    UINT dpi = getDpi ? getDpi(window) : 0;
+    if (!dpi) {
+        HDC screen = GetDC(nullptr);
+        dpi = screen ? (UINT)GetDeviceCaps(screen, LOGPIXELSY) : 96;
+        if (screen) ReleaseDC(nullptr, screen);
+    }
+    return dpi ? dpi : 96;
+}
 
 // The best font Windows has: Segoe UI Variable on Windows 11, Segoe UI before.
 std::wstring PickFamily() {
@@ -547,8 +562,7 @@ public:
         // created at its place, so it gets the DPI of that screen
         window = CreateWindowExW(exStyle, className, title, style, spot.x, spot.y, 1, 1, nullptr, nullptr, instance, this);
         if (!window) return false;
-        UINT windowDpi = GetDpiForWindow(window);
-        dpi = windowDpi ? (float)windowDpi : 96.0f;
+        dpi = (float)WindowDpi(window);
         StyleWindow(window);
         return true;
     }

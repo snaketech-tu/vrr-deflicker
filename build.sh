@@ -10,10 +10,10 @@ WARN="-Wall -Wextra"
 mkdir -p $OUT
 ${CROSS}windres res/app.rc -O coff -o $OUT/app.res.o
 ${CROSS}gcc -std=c11 -O2 $WARN -c src/amd.c -o $OUT/amd.o
-for unit in main ui config nvidia lfc util; do
+for unit in main ui config nvidia lfc gpu util; do
     ${CROSS}g++ -std=c++17 -O2 $WARN -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -c src/$unit.cpp -o $OUT/$unit.o
 done
 ${CROSS}g++ -municode -mwindows -static -s -o VrrDeflicker.exe \
-    $OUT/main.o $OUT/ui.o $OUT/config.o $OUT/nvidia.o $OUT/lfc.o $OUT/util.o $OUT/amd.o $OUT/app.res.o \
+    $OUT/main.o $OUT/ui.o $OUT/config.o $OUT/nvidia.o $OUT/lfc.o $OUT/gpu.o $OUT/util.o $OUT/amd.o $OUT/app.res.o \
     -lshell32 -luser32 -ladvapi32 -lsetupapi
 echo "built VrrDeflicker.exe"

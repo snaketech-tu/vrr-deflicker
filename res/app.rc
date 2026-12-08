@@ -1,12 +1,13 @@
 // Icon, manifest and version info for VrrDeflicker.exe. Paths are relative to the repository root.
 #include <winver.h>
+#include "../src/version.h"
 
 1 ICON "res/app.ico"
 1 24 "res/app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION VRR_VERSION_MAJOR,VRR_VERSION_MINOR,VRR_VERSION_PATCH,0
+PRODUCTVERSION VRR_VERSION_MAJOR,VRR_VERSION_MINOR,VRR_VERSION_PATCH,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -16,10 +17,12 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "VRR De-Flickerer"
             VALUE "ProductName", "VRR De-Flickerer"
-            VALUE "FileVersion", "1.0.0"
-            VALUE "ProductVersion", "1.0.0"
+            VALUE "FileVersion", VRR_VERSION_TEXT
+            VALUE "ProductVersion", VRR_VERSION_TEXT
             VALUE "OriginalFilename", "VrrDeflicker.exe"
             VALUE "InternalName", "VrrDeflicker"
+            VALUE "CompanyName", "SnakeTech"
+            VALUE "LegalCopyright", "Copyright 2026 SnakeTech. Apache License 2.0."
         END
     END
     BLOCK "VarFileInfo"
