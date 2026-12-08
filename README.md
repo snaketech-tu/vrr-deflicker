@@ -58,8 +58,9 @@ is missing, the control panel says what, and what to do about it.
 | NVIDIA card, **G-SYNC off** or a display without VRR | Nothing to fix: without VRR there is no VRR flicker. The panel says how to switch G-SYNC on. Displays without VRR are never touched. |
 | NVIDIA card, **driver missing or very old** | The panel says so: install the current driver from nvidia.com. The app needs a driver with per-display adaptive sync control (`NvAPI_DISP_SetAdaptiveSyncData`). |
 | **Laptop** with NVIDIA and integrated graphics | Works on displays the NVIDIA card drives: usually external monitors on ports wired to it, or the built-in screen when the laptop can switch it to the NVIDIA card (MUX switch, Advanced Optimus). A screen on the integrated graphics is not reachable, and the panel says so. |
-| **AMD card**, current AMD Software: Adrenalin Edition | The FreeSync switch, opt-in and experimental. Needs the driver's ADLX interface (`amdadlx64.dll`), which older drivers do not have; the panel says so if it is missing. |
+| **AMD card** with a display connected, current AMD Software: Adrenalin Edition | The FreeSync switch, opt-in and experimental. Needs the driver's ADLX interface (`amdadlx64.dll`), which older drivers do not have; the panel says so if it is missing. |
 | **Intel graphics** only | Not supported: Intel has no public interface for this. The panel says so. |
+| **Graphics built into the CPU** (Ryzen, Intel) next to a graphics card | Ignored while no display is connected to them, and when switched off in Device Manager or the BIOS. |
 | **Several monitors** | The fix acts on every G-SYNC display while a listed program has focus. Each display gets a floor worked out from its own refresh rate and VRR range; the panel shows the numbers of the fastest G-SYNC display. |
 | **Display scaling** (125 %, 150 %, 200 % ...) | The panel and dialogs are sharp at any scaling and follow a monitor's scaling when moved to it. |
 
