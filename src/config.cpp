@@ -101,11 +101,25 @@ bool AutostartEnabled() {
     return enabled;
 }
 
+static std::wstring AutostartCommand() { return L"\"" + ExePath() + L"\""; }
+
+void RefreshAutostart() {
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return;
+    wchar_t value[1024] = L"";
+    DWORD size = sizeof(value) - sizeof(wchar_t), type = 0;
+    LONG status = RegQueryValueExW(key, kRunValue, nullptr, &type, (BYTE*)value, &size);
+    RegCloseKey(key);
+    if (status != ERROR_SUCCESS || Lower(value) == Lower(AutostartCommand())) return;
+    Log(L"start with Windows pointed at %ls; now at this exe", value);
+    SetAutostart(true);
+}
+
 void SetAutostart(bool enabled) {
     HKEY key;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_WRITE, &key) != ERROR_SUCCESS) return;
     if (enabled) {
-        std::wstring command = L"\"" + ExePath() + L"\"";
+        std::wstring command = AutostartCommand();
         RegSetValueExW(key, kRunValue, 0, REG_SZ, (const BYTE*)command.c_str(), (DWORD)((command.size() + 1) * sizeof(wchar_t)));
     } else {
         RegDeleteValueW(key, kRunValue);
