@@ -73,14 +73,10 @@ hotkey() { (cd "$BIN" && wine "C:\\bin\\tool.exe" hotkey); }
 if scenario 1; then
 echo "== 1. no NVIDIA or AMD driver: the list and the hotkey still work, and the app says why nothing is fixed"
 reset; settings ""; applist flickertest.exe
-start_tray
+tray_with VRRDEFLICKER_TEST_GPU=0000   # whatever adapter Wine makes up on this machine: an unknown vendor
 check "started without a driver" has "$LOG" "nvidia 0 (refresh floor on), amd 0"
 check "the version and Windows version are in the log" has "$LOG" "VRR De-Flickerer $(sed -n 's/.*VRR_VERSION_TEXT "\(.*\)"/\1/p' src/version.h) on Windows"
 check "and the graphics cards" has "$LOG" "graphics card: "
-(cd "$BIN" && wine "C:\\bin\\VrrDeflicker.exe"); sleep 2
-check "starting it again opens the running one's control panel" has "$LOG" "started again: opening the control panel"
-check "and starts no second copy" count "$LOG" "started: " 1
-(cd "$BIN" && wine "C:\\bin\\tool.exe" key 27); sleep 1
 focus flickertest.exe 3
 check "the log says why nothing is done for a listed program" has "$LOG" "focus: flickertest.exe: listed, but no NVIDIA or AMD driver was found"
 focus othertest.exe 6 &
@@ -93,6 +89,10 @@ check "second hotkey removed it from the list" hasnt "$APPDATA/apps.txt" "othert
 printf 'flickertest.exe\r\nchrome.exe\r\nedited.exe\r\n' > "$APPDATA/apps.txt"; sleep 4
 check "edit to apps.txt was picked up without a restart" has "$LOG" "app list reloaded, 3 programs"
 check "default hotkey was written to the settings" has "$APPDATA/settings.ini" "hotkey=Ctrl+Alt+Shift+V"
+(cd "$BIN" && wine "C:\\bin\\VrrDeflicker.exe"); sleep 2
+check "starting it again opens the running one's control panel" has "$LOG" "started again: opening the control panel"
+check "and starts no second copy" count "$LOG" "started: " 1
+(cd "$BIN" && wine "C:\\bin\\tool.exe" key 27); sleep 1
 stop_tray
 check "clean exit, with what the run cost" has "$LOG" "stopped after"
 fi
