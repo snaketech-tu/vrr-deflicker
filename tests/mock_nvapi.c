@@ -8,7 +8,8 @@
  * MOCK_NV_NO_DISPLAY_API=1 hides the display functions, like a driver that predates them.
  * MOCK_NV_SYNC_REVISION_1=1 makes it reject revision 2 of the adaptive sync struct.
  * MOCK_NV_FLOOR_MIN_US=n makes it reject maximum frame intervals shorter than n microseconds.
- * MOCK_NV_OWN_US=n gives the panel another lowest rate than 48 Hz (n = its longest interval). */
+ * MOCK_NV_OWN_US=n gives the panel another lowest rate than 48 Hz (n = its longest interval).
+ * MOCK_NV_NO_DISPLAYS=1 drives no display, like a laptop whose screen is on the integrated graphics. */
 #include <windows.h>
 #include <stdio.h>
 #include "../src/nvidia_abi.h"
@@ -63,7 +64,7 @@ static void FloorWrite(unsigned us) {
     fclose(f);
 }
 static int __cdecl GetDisplayIdByDisplayName(const char* name, uint32_t* id) {
-    if (strcmp(name, "\\\\.\\DISPLAY1")) { Trace("GetDisplayIdByDisplayName(%s) -> not ours", name); return -5; }
+    if (EnvSet("MOCK_NV_NO_DISPLAYS") || strcmp(name, "\\\\.\\DISPLAY1")) { Trace("GetDisplayIdByDisplayName(%s) -> not ours", name); return -5; }
     *id = DISPLAY_ID;
     return NV_OK;
 }

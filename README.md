@@ -7,14 +7,22 @@
 <p align="center">
   <a href="https://github.com/snaketech-tu/vrr-deflicker/releases/latest"><b>Download</b></a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#status">Status</a>
+  <a href="#status">Status</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/snaketech-tu/vrr-deflicker/actions/workflows/ci.yml"><img src="https://github.com/snaketech-tu/vrr-deflicker/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/snaketech-tu/vrr-deflicker/releases/latest"><img src="https://img.shields.io/github/v/release/snaketech-tu/vrr-deflicker" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache 2.0"></a>
 </p>
 
 A small Windows tray app that reduces the brightness flicker G-SYNC and FreeSync monitors
 show while the program in front draws at a low or unsteady frame rate: browsers, Electron
 apps such as Discord or VS Code, launchers, and games with uneven frame times.
 
-One small exe (under 450 KB), no installer, no dependencies. It sleeps until the focused
+One small exe (under 500 KB), no installer, no dependencies. It sleeps until the focused
 window changes, and nothing is injected into other programs, so anti-cheat and overlays are
 not affected.
 
@@ -38,6 +46,23 @@ open an issue with your GPU, monitor, driver version and the app's log (control 
 - No administrator rights, except for the one opt-in step that changes a driver setting
   (see [Games near 60 fps](#games-near-60-fps-nvidia-experimental)).
 
+### Which hardware it works with
+
+The app checks what the PC has when it starts and again whenever the displays change, so a
+driver installed or updated while it runs is picked up without a restart. When something
+is missing, the control panel says what, and what to do about it.
+
+| Your PC | What happens |
+| --- | --- |
+| **NVIDIA card**, current driver, G-SYNC on | The refresh floor works. On by default. |
+| NVIDIA card, **G-SYNC off** or a display without VRR | Nothing to fix: without VRR there is no VRR flicker. The panel says how to switch G-SYNC on. Displays without VRR are never touched. |
+| NVIDIA card, **driver missing or very old** | The panel says so: install the current driver from nvidia.com. The app needs a driver with per-display adaptive sync control (`NvAPI_DISP_SetAdaptiveSyncData`). |
+| **Laptop** with NVIDIA and integrated graphics | Works on displays the NVIDIA card drives: usually external monitors on ports wired to it, or the built-in screen when the laptop can switch it to the NVIDIA card (MUX switch, Advanced Optimus). A screen on the integrated graphics is not reachable, and the panel says so. |
+| **AMD card**, current AMD Software: Adrenalin Edition | The FreeSync switch, opt-in and experimental. Needs the driver's ADLX interface (`amdadlx64.dll`), which older drivers do not have; the panel says so if it is missing. |
+| **Intel graphics** only | Not supported: Intel has no public interface for this. The panel says so. |
+| **Several monitors** | The fix acts on every G-SYNC display while a listed program has focus. Each display gets a floor worked out from its own refresh rate and VRR range; the panel shows the numbers of the fastest G-SYNC display. |
+| **Display scaling** (125 %, 150 %, 200 % ...) | The panel and dialogs are sharp at any scaling and follow a monitor's scaling when moved to it. |
+
 ## Why the flicker happens
 
 With variable refresh rate (VRR) the monitor refreshes whenever the focused program
@@ -50,7 +75,10 @@ brightness slightly with refresh rate, and those jumps are the flicker.
 1. Download `VrrDeflicker.exe` from the [latest release](https://github.com/snaketech-tu/vrr-deflicker/releases/latest), or build it
    yourself (see [Building](#building)), and run it. It lives in the system tray, next to the
    clock. Windows SmartScreen may warn about an unknown publisher because the exe is not
-   signed: choose *More info*, then *Run anyway*.
+   signed: choose *More info*, then *Run anyway*. Each release lists the file's SHA-256
+   (`VrrDeflicker.exe.sha256`); `Get-FileHash VrrDeflicker.exe` in PowerShell shows yours.
+   Put the exe somewhere it can stay, for example `C:\Tools`, before you tick *Start with
+   Windows* (the app updates the entry by itself if you move it and start it again).
 2. Click into the flickering program or game and press **Ctrl+Alt+Shift+V** to add it to the
    list. Press it again to remove it. A few common programs are listed from the start.
 3. **NVIDIA:** that is all. While a listed program has focus, the app keeps the display's
@@ -65,7 +93,8 @@ brightness slightly with refresh rate, and those jumps are the flicker.
    what it costs, and asks first (see [Games near 60 fps](#games-near-60-fps-nvidia-experimental)).
 
 Hover over the tray icon to see what the app is doing for the program in front, or click it for
-the control panel.
+the control panel. Can't find the icon? Windows may have tucked it behind the arrow next to the
+clock. Starting the exe again also opens the control panel.
 
 ## How it fixes it
 
@@ -206,9 +235,41 @@ Settings, the program list and the log are in `%APPDATA%\VrrDeflicker`.
   longest time between refreshes (`nvidiaOwnInterval` in `settings.ini`) and writes that
   value back when the floor comes off. Asking the driver for "the default" instead is
   accepted but leaves the floor in place, which would cost games their VRR range.
-- **What the app did and when** is in the log: one line whenever the fix for the focused
-  program changes, and what the NVIDIA driver reports about each display's VRR state and
-  maximum frame interval.
+- **What the app did and when** is in the log: the app's and Windows' version, the graphics
+  cards and their driver versions, one line whenever the fix for the focused program
+  changes, and what the NVIDIA driver reports about each display's VRR state and maximum
+  frame interval.
+
+## Troubleshooting
+
+The status line at the top of the control panel and the yellow notes under it say what is
+in the way. The common cases:
+
+| The panel says | What to do |
+| --- | --- |
+| *Only Intel graphics were found* | Nothing: the app works with NVIDIA and AMD cards only. |
+| *The NVIDIA driver is not installed* / *is too old* | Install the current driver from [nvidia.com](https://www.nvidia.com/drivers). The app notices it by itself. |
+| *The AMD driver is too old or not installed* | Install the current [AMD Software: Adrenalin Edition](https://www.amd.com/en/support/download/drivers.html), then restart the app. |
+| *G-SYNC is off on every display* | NVIDIA Control Panel > Display > *Set up G-SYNC*: tick *Enable G-SYNC, G-SYNC Compatible* and your display. Without it there is no VRR flicker to fix. |
+| *No display is on the NVIDIA card* | A laptop whose screen runs through the integrated graphics. Use a monitor on a port wired to the NVIDIA card, or switch the laptop's display mode to the NVIDIA card if it has a MUX switch. |
+| *The hotkey ... is taken by another program* | Set another one in `settings.ini`, for example `hotkey=Ctrl+Alt+F10`, and restart the app. |
+| *Not fixed: the fix is switched off* | Switch on *Reduce flicker for listed programs* in the panel. |
+
+**It still flickers:** check that the program is on the list (the tray icon's tooltip shows
+what is done for the program in front). Games set to *Never below ...* keep some VRR and can
+still flicker a little; choose *Steady* for that program to compare. Flicker in games at
+50 to 60 fps has another cause: see [Games near 60 fps](#games-near-60-fps-nvidia-experimental).
+
+**Reporting a problem:** please [open an issue](https://github.com/snaketech-tu/vrr-deflicker/issues)
+with your GPU, monitor, Windows version and the app's log (control panel, *Open log*). The
+log's first lines name the app version, the graphics cards and their driver versions.
+
+## Uninstalling
+
+1. If you switched on *Reduce flicker in games near 60 fps*, switch it off first (it is a
+   driver setting and stays otherwise).
+2. Untick *Start with Windows*, then *Quit*.
+3. Delete `VrrDeflicker.exe` and the folder `%APPDATA%\VrrDeflicker`.
 
 ## Building
 
@@ -216,8 +277,26 @@ MinGW-w64, no other dependencies.
 
 ```sh
 sh build.sh             # Linux, cross-compiles; needs g++-mingw-w64-x86-64
-CROSS= sh build.sh      # Windows, in an MSYS2 MinGW shell
+CROSS= sh build.sh      # Windows, in an MSYS2 MINGW64 shell (pacman -S mingw-w64-x86_64-gcc)
 ```
+
+The exe is linked statically, so it needs no runtime DLLs. The driver libraries
+(`nvapi64.dll`, `amdadlx64.dll`) and Direct2D are loaded at run time, only from System32,
+and only when needed; a PC without them gets a clear message instead of a startup error.
+
+### Continuous integration and releases
+
+[`ci.yml`](.github/workflows/ci.yml) runs on every push and pull request: the full test
+suite below on Linux (cross-build and Wine), and a native build plus the unit tests on
+Windows with MSYS2. The built exe is attached to each run as an artifact.
+
+[`release.yml`](.github/workflows/release.yml) runs when a tag `v*` is pushed. It checks that
+the tag matches the version in `src/version.h`, runs the tests, builds the exe and attaches
+it with its SHA-256 to the GitHub release of that tag, with the notes from
+[CHANGELOG.md](CHANGELOG.md). To release: update `src/version.h` and `CHANGELOG.md`, merge,
+then create the tag, for example on GitHub under *Releases > Draft a new release > Choose a
+tag > v1.1.0 (create on publish)*. If the release already exists, the workflow adds the files
+to it.
 
 ## Tests
 
@@ -235,8 +314,10 @@ bash tests/run.sh
    `amdadlx64.dll` and the test inspects what it did to them: the refresh floor and the
    FreeSync switch following the focus, the hotkey, older driver versions, a driver that
    drops or turns down the floor, a different floor per program, both drivers at once,
-   recovery after being killed, and the frame doubling setting (asking first, writing it
-   through the elevated helper, undo, noticing that a driver update removed it). Wine cannot
+   recovery after being killed, the frame doubling setting (asking first, writing it
+   through the elevated helper, undo, noticing that a driver update removed it), and the
+   messages for other hardware: Intel only, an NVIDIA or AMD card without a usable driver,
+   a laptop whose screen is not on the NVIDIA card, G-SYNC switched off. Wine cannot
    restart a display driver, so there the helper reports that a restart of Windows is needed.
 
 The mock drivers prove the app's own logic. What a real driver does with the calls is only
@@ -253,9 +334,12 @@ known for the hardware named above.
 | `src/amd.*`, `src/adlx_abi.h` | AMD FreeSync switch through ADLX. |
 | `src/config.*` | Settings, program list, start with Windows. |
 | `src/core.h` | Portable logic shared with the unit tests. |
+| `src/gpu.*` | Which graphics cards the PC has, for clear messages and the log. |
 | `src/util.*` | Logging, text files, process lookup. |
+| `src/version.h` | The version number, used by the exe's resources, the log and the release workflow. |
 | `res/` | Icon, manifest, version info. `tools/make_icon.py` draws the icon. |
 | `tests/` | The tests above and the mock drivers. |
+| `.github/workflows/` | CI and the release build. |
 
 ## Disclaimer
 

@@ -75,6 +75,12 @@ echo "== 1. no NVIDIA or AMD driver: the list and the hotkey still work, and the
 reset; settings ""; applist flickertest.exe
 start_tray
 check "started without a driver" has "$LOG" "nvidia 0 (refresh floor on), amd 0"
+check "the version and Windows version are in the log" has "$LOG" "VRR De-Flickerer $(sed -n 's/.*VRR_VERSION_TEXT "\(.*\)"/\1/p' src/version.h) on Windows"
+check "and the graphics cards" has "$LOG" "graphics card: "
+(cd "$BIN" && wine "C:\\bin\\VrrDeflicker.exe"); sleep 2
+check "starting it again opens the running one's control panel" has "$LOG" "started again: opening the control panel"
+check "and starts no second copy" count "$LOG" "started: " 1
+(cd "$BIN" && wine "C:\\bin\\tool.exe" key 27); sleep 1
 focus flickertest.exe 3
 check "the log says why nothing is done for a listed program" has "$LOG" "focus: flickertest.exe: listed, but no NVIDIA or AMD driver was found"
 focus othertest.exe 6 &
@@ -170,6 +176,7 @@ tray_with MOCK_NV_NO_DISPLAY_API=1
 focus flickertest.exe 3; sleep 1
 check "no display control in the driver: said so once" count "$LOG" "has no per-display adaptive sync control" 1
 check "and the driver counts as not usable" has "$LOG" "nvidia 0 ("
+check "the status says the driver is too old" has "$LOG" "focus: flickertest.exe: listed, but the NVIDIA driver is too old"
 stop_tray
 reset; cp "$T/nvapi64.dll" "$SYS32/"
 settings ""; applist flickertest.exe
@@ -188,6 +195,7 @@ focus flickertest.exe 3
 check "G-SYNC off on the display: no floor" has "$LOG" "not in G-SYNC mode, nothing to hold"
 check "and the display was not touched" hasnt "$VT/nvapi.log" "SetAdaptiveSyncData"
 check "the status says why" has "$LOG" "focus: flickertest.exe: listed, but no display is in VRR mode"
+check "and the log notes that G-SYNC is off everywhere" has "$LOG" "nvidia: no display is in G-SYNC mode"
 stop_tray
 reset; cp "$T/nvapi64.dll" "$SYS32/"
 settings "nvidiaFloor=0"; applist flickertest.exe
@@ -421,6 +429,34 @@ wine reg add "$CLASSKEY" /v vrrFrameSplitBehavior /t REG_DWORD /d 2147549269 /f 
 sleep 1
 n=$(lines "driver setting: helper finished"); lfc_cmd; helper_done "$n"
 check "undo of a value set before the app noted one: deleted, back to the driver's own" [ -z "$(value)" ]
+stop_tray
+fi
+
+if scenario 13; then
+echo "== 13. other hardware: the app says precisely why nothing can be fixed"
+reset; settings ""; applist flickertest.exe
+tray_with VRRDEFLICKER_TEST_GPU=8086
+focus flickertest.exe 3
+check "Intel graphics only" has "$LOG" "focus: flickertest.exe: listed, but only Intel graphics were found"
+check "the card is in the log by vendor" has "$LOG" "(Intel, driver "
+stop_tray
+reset; settings ""; applist flickertest.exe
+tray_with VRRDEFLICKER_TEST_GPU=10DE
+focus flickertest.exe 3
+check "an NVIDIA card without NVIDIA's driver" has "$LOG" "focus: flickertest.exe: listed, but the NVIDIA driver is not installed"
+stop_tray
+reset; settings ""; applist flickertest.exe
+tray_with VRRDEFLICKER_TEST_GPU=1002
+focus flickertest.exe 3
+check "an AMD card whose driver has no ADLX" has "$LOG" "focus: flickertest.exe: listed, but the AMD driver is too old or not installed"
+stop_tray
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+tray_with MOCK_NV_NO_DISPLAYS=1
+focus flickertest.exe 3
+check "a laptop whose screen is not on the NVIDIA card: noted" has "$LOG" "nvidia: no display is connected to an NVIDIA card"
+check "and the status says so" has "$LOG" "focus: flickertest.exe: listed, but no display is connected to the NVIDIA card"
+check "and nothing was written to the driver" hasnt "$VT/nvapi.log" "SetAdaptiveSyncData"
 stop_tray
 fi
 

@@ -27,7 +27,8 @@ public:
     Driver() {
         // System32 only: never pick up a DLL from beside the exe
         dll_ = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!dll_) return;
+        if (!dll_) { status_ = Status::NoDriver; return; }
+        status_ = Status::NotAnswering;
         typedef void* (__cdecl *QueryInterfaceFn)(uint32_t id);
         auto query = (QueryInterfaceFn)(void*)GetProcAddress(dll_, "nvapi_QueryInterface");
         if (!query) return;
@@ -40,10 +41,15 @@ public:
         displayControl = bind(api_.GetAdaptiveSyncData, NVID_DISP_GetAdaptiveSyncData) && displayControl;
         displayControl = bind(api_.SetAdaptiveSyncData, NVID_DISP_SetAdaptiveSyncData) && displayControl;
         bind(api_.GetVrrInfo, NVID_Disp_GetVRRInfo);
-        if (!displayControl) { Log(L"nvidia: this driver has no per-display adaptive sync control"); return; }
+        if (!displayControl) {
+            Log(L"nvidia: this driver has no per-display adaptive sync control");
+            status_ = Status::TooOld;
+            return;
+        }
         int status = api_.Initialize();
         if (status != NV_OK) { Log(L"nvidia: NvAPI_Initialize returned %d", status); return; }
         ready_ = true;
+        status_ = Status::Ready;
     }
     ~Driver() {
         if (!dll_) return;
@@ -59,10 +65,12 @@ public:
     Driver& operator=(const Driver&) = delete;
 
     bool Ready() const { return ready_; }
+    Status State() const { return status_; }
     const Api& Functions() const { return api_; }
 
 private:
     HMODULE dll_ = nullptr;
+    Status status_ = Status::NoDriver;
     Api api_ = {};
     bool ready_ = false;
 };
@@ -312,10 +320,9 @@ bool ClearFloor(const Api& api, uint32_t id, bool connected, uint32_t ownUs, int
 
 }  // namespace
 
-bool Available() {
-    static int available = -1;   // the answer cannot change while the app runs
-    if (available < 0) available = Driver().Ready() ? 1 : 0;
-    return available == 1;
+Status Probe() {
+    if (g_holdDriver && g_holdDriver->Ready()) return Status::Ready;
+    return Driver().State();
 }
 
 int FloorOn(const core::Floor& floor, std::vector<uint64_t>* ids, core::Pairs* own, int* error) {

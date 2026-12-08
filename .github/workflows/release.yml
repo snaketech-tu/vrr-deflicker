@@ -1,0 +1,67 @@
+name: Release
+
+# Builds VrrDeflicker.exe for a version tag and attaches it to that tag's GitHub release,
+# creating the release (with the notes from CHANGELOG.md) if it does not exist yet.
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check that the tag matches src/version.h
+        id: version
+        run: |
+          version=$(sed -n 's/.*VRR_VERSION_TEXT "\(.*\)"/\1/p' src/version.h)
+          tag=${GITHUB_REF_NAME}
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::Tag $tag does not match src/version.h ($version). Update src/version.h and CHANGELOG.md first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install MinGW-w64, Wine and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ g++-mingw-w64-x86-64 wine64 xvfb
+
+      - name: Run all tests (and build)
+        run: bash tests/run.sh
+
+      - name: Checksum and release notes
+        run: |
+          sha256sum VrrDeflicker.exe > VrrDeflicker.exe.sha256
+          cat VrrDeflicker.exe.sha256
+          # the section of CHANGELOG.md for this version, without its heading
+          awk -v v="${{ steps.version.outputs.version }}" '
+            /^## / { inside = index($0, "[" v "]") > 0 || index($0, "## " v) == 1; next }
+            inside' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no section for ${{ steps.version.outputs.version }}"; exit 1; fi
+          printf '\n**SHA-256** of `VrrDeflicker.exe`: `%s`\n' "$(cut -d' ' -f1 VrrDeflicker.exe.sha256)" >> notes.md
+
+      - name: Create the release or add the files to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" VrrDeflicker.exe VrrDeflicker.exe.sha256 --clobber
+          else
+            gh release create "$TAG" VrrDeflicker.exe VrrDeflicker.exe.sha256 \
+              --title "VRR De-Flickerer $VERSION" --notes-file notes.md --verify-tag
+          fi

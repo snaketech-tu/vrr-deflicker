@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Tests (MinGW cross-build, Wine end-to-end)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install MinGW-w64, Wine and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ g++-mingw-w64-x86-64 wine64 xvfb
+
+      # unit tests, driver header check, build, end-to-end under Wine
+      - name: Run all tests
+        run: bash tests/run.sh
+
+      - name: Upload the exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: VrrDeflicker-${{ github.sha }}
+          path: VrrDeflicker.exe
+          if-no-files-found: error
+
+  windows:
+    name: Native build on Windows (MSYS2)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -o core_test.exe tests/core_test.cpp
+          ./core_test.exe
+
+      - name: Build
+        run: CROSS= sh build.sh
+
+      - name: Check the exe's version resource
+        shell: pwsh
+        run: |
+          $want = (Select-String -Path src/version.h -Pattern 'VRR_VERSION_TEXT "(.*)"').Matches[0].Groups[1].Value
+          $got = (Get-Item VrrDeflicker.exe).VersionInfo.ProductVersion
+          Write-Host "version.h: $want, exe: $got"
+          if ($got -ne $want) { throw "the exe says $got, src/version.h says $want" }

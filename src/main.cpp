@@ -22,10 +22,12 @@
 #include "amd.h"
 #include "config.h"
 #include "core.h"
+#include "gpu.h"
 #include "lfc.h"
 #include "nvidia.h"
 #include "ui.h"
 #include "util.h"
+#include "version.h"
 
 namespace {
 
@@ -36,12 +38,16 @@ const wchar_t* kMutexName = L"VrrDeflickerSingleInstance";
 const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_FOCUS_EVENT = WM_APP + 2;
 const UINT WM_LFC_DONE = WM_APP + 3;     // the driver setting helper finished; wParam: lfc::Result
+const UINT WM_SHOW_PANEL = WM_APP + 4;   // the exe was started again: open the control panel
 const int kHotkeyId = 1;
 // The app sleeps until Windows reports a focus change. Two timers fill the gaps:
 const UINT_PTR kSafetyTimerId = 1;          // slow and coalescable: edits to apps.txt, anything an event missed
 const UINT kSafetyTimerMs = 2000;
 const UINT_PTR kFollowUpTimerId = 2;        // quick, and only running while something is due soon
 const UINT kFollowUpTimerMs = 250;
+const UINT_PTR kTrayRetryTimerId = 3;       // the taskbar was not ready for the icon yet (early at sign-in)
+const UINT kTrayRetryTimerMs = 2000;
+const int kTrayRetries = 60;
 const uint64_t kSettleMs = 1000;            // how long after a focus change the focus is re-read
 // The NVIDIA refresh floor is not a mode change, so it can follow the focus closely. The
 // short release delay covers the moment Windows reports no window while focus moves.
@@ -73,6 +79,7 @@ struct App {
     NOTIFYICONDATAW tray = {};
     UINT taskbarCreated = 0;
     bool hotkeyOk = false;
+    int trayRetries = 0;                // attempts left to add the tray icon
 
     Config config;
 
@@ -84,7 +91,11 @@ struct App {
     std::vector<std::wstring> menuPrograms;   // the programs the open panel's id blocks stand for
     std::wstring expandedProgram;       // the program whose choices the panel shows ("" none)
 
+    std::vector<gpu::Adapter> gpus;     // the graphics cards in the PC, whatever their drivers can do
     bool nvidiaPresent = false;         // an NVIDIA driver that can hold the refresh floor
+    nvidia::Status nvidiaStatus = nvidia::Status::NoDriver;
+    int nvidiaDisplays = 0;             // displays an NVIDIA card drives
+    int vrrDisplays = 0;                // of those, how many have G-SYNC on
     core::FocusHold floorHold{kFloorEngageDelayMs, kFloorReleaseDelayMs};
     core::Floor wantedFloor;            // the floor of the listed program that last had focus
     core::Floor appliedFloor;           // the floor the displays were last given
@@ -120,9 +131,26 @@ void SetTip(const std::wstring& fullText) {
     Shell_NotifyIconW(NIM_MODIFY, &g.tray);
 }
 
+// Early at sign-in (started with Windows) the taskbar may not take icons yet, so a failed
+// attempt is retried for a while. When Explorer restarts, TaskbarCreated adds it again.
 void AddTrayIcon() {
     g.tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    Shell_NotifyIconW(NIM_ADD, &g.tray);
+    if (Shell_NotifyIconW(NIM_ADD, &g.tray) || Shell_NotifyIconW(NIM_MODIFY, &g.tray)) {
+        if (g.trayRetries) KillTimer(g.window, kTrayRetryTimerId);
+        g.trayRetries = 0;
+        return;
+    }
+    if (!g.trayRetries) {
+        Log(L"the taskbar did not take the tray icon yet, trying again");
+        g.trayRetries = kTrayRetries;
+        SetTimer(g.window, kTrayRetryTimerId, kTrayRetryTimerMs, nullptr);
+    }
+}
+
+void RetryTrayIcon() {
+    if (g.trayRetries > 0 && --g.trayRetries > 0) { AddTrayIcon(); return; }
+    KillTimer(g.window, kTrayRetryTimerId);
+    Log(L"the taskbar never took the tray icon");
 }
 
 // A notification from the tray icon.
@@ -207,6 +235,71 @@ void ReadFocus() {
     }
 }
 
+// ---------------------------------------------------------------- what the PC can do
+
+// Why a vendor's fix is not available although its card may be there, in a short form for
+// status lines ("the NVIDIA driver is too old") and a long one that says what to do. Empty
+// when the fix is available or there is no such card.
+struct Reason { std::wstring brief, advice; };
+
+Reason NvidiaMissing() {
+    if (g.nvidiaPresent) return {};
+    switch (g.nvidiaStatus) {
+    case nvidia::Status::TooOld:
+        return { L"the NVIDIA driver is too old",
+                 L"Your NVIDIA driver is too old for this app. Install the current driver from nvidia.com; the app notices it "
+                 L"by itself." };
+    case nvidia::Status::NotAnswering:
+        return { L"the NVIDIA driver does not answer",
+                 L"The NVIDIA driver did not answer. Restarting Windows, or reinstalling the driver from nvidia.com, usually helps." };
+    case nvidia::Status::Ready: return {};
+    case nvidia::Status::NoDriver: break;
+    }
+    if (gpu::Has(g.gpus, gpu::Vendor::Nvidia))
+        return { L"the NVIDIA driver is not installed",
+                 L"An NVIDIA graphics card was found, but not NVIDIA's driver for it. Install the driver from nvidia.com; the app "
+                 L"notices it by itself." };
+    return {};
+}
+
+Reason AmdMissing() {
+    if (g.amdPresent || !gpu::Has(g.gpus, gpu::Vendor::Amd)) return {};
+    return { L"the AMD driver is too old or not installed",
+             L"An AMD graphics card was found, but its driver does not offer the interface this app uses (ADLX). Install the "
+             L"current AMD Software: Adrenalin Edition from amd.com, then restart the app." };
+}
+
+// Why nothing at all can be fixed on this PC. Empty if some fix is available.
+Reason NoFix() {
+    if (g.nvidiaPresent || g.amdPresent) return {};
+    Reason reason = NvidiaMissing();
+    if (reason.brief.empty()) reason = AmdMissing();
+    if (!reason.brief.empty()) return reason;
+    if (gpu::Has(g.gpus, gpu::Vendor::Intel) && !gpu::Has(g.gpus, gpu::Vendor::Other))
+        return { L"only Intel graphics were found",
+                 L"Only Intel graphics were found. This app works with NVIDIA and AMD graphics cards, so it cannot reduce flicker on "
+                 L"this PC." };
+    return { L"no NVIDIA or AMD driver was found",
+             L"No NVIDIA or AMD graphics driver was found, so there is nothing to reduce flicker with. This app works with NVIDIA "
+             L"and AMD graphics cards." };
+}
+
+std::wstring Capitalized(std::wstring text) {
+    if (!text.empty()) text[0] = towupper(text[0]);
+    return text;
+}
+
+// Windows' real version (GetVersionEx is capped by the manifest), for the log.
+std::wstring WindowsVersion() {
+    typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto get = ntdll ? (RtlGetVersionFn)(void*)GetProcAddress(ntdll, "RtlGetVersion") : nullptr;
+    OSVERSIONINFOW info = {};
+    info.dwOSVersionInfoSize = sizeof(info);
+    if (!get || get(&info) != 0) return L"?";
+    return std::to_wstring(info.dwMajorVersion) + L"." + std::to_wstring(info.dwMinorVersion) + L"." + std::to_wstring(info.dwBuildNumber);
+}
+
 // ---------------------------------------------------------------- NVIDIA: refresh floor
 
 // Takes the refresh floor off every display we still owe it to.
@@ -230,8 +323,10 @@ void NvidiaEngage() {
     Log(L"nvidia: refresh floor on for %d display(s), code %d", count, error);
     if (count < 0) {
         g.nvidiaPresent = false;
+        g.nvidiaStatus = nvidia::Status::NotAnswering;
         g.floorHold.Reset();
-        Notify(L"The NVIDIA driver stopped answering, so the flicker fix is off until the app is restarted.", true);
+        Notify(L"The NVIDIA driver stopped answering, so the flicker fix is paused. The app tries again when the driver restarts, "
+               L"or when you restart the app.", true);
     }
 }
 
@@ -244,15 +339,34 @@ void NvidiaKeep() {
 // with G-SYNC on if there is one, the fastest of those).
 void SurveyDisplays() {
     g.display = {};
+    g.nvidiaDisplays = g.vrrDisplays = 0;
     if (!g.nvidiaPresent) return;
     core::Pairs before = g.config.nvidiaOwnIntervals;
     for (const nvidia::DisplayInfo& display : nvidia::Survey(&g.config.nvidiaOwnIntervals)) {
+        g.nvidiaDisplays++;
+        if (display.vrr) g.vrrDisplays++;
         bool better = !g.display.modeHz || (display.vrr && !g.display.vrr) || (display.vrr == g.display.vrr && display.modeHz > g.display.modeHz);
         if (better) g.display = display;
     }
     if (g.config.nvidiaOwnIntervals != before) g.config.SaveSettings();
     g.config.displayMinHz = g.display.ownMinHz;
     g.config.displayMaxHz = g.display.modeHz;
+    if (!g.nvidiaDisplays) Log(L"nvidia: no display is connected to an NVIDIA card");
+    else if (!g.vrrDisplays) Log(L"nvidia: no display is in G-SYNC mode");
+}
+
+// Why the NVIDIA fix has nothing to act on although the driver is there, for the panel.
+std::wstring NvidiaDisplayProblem() {
+    if (!g.nvidiaPresent) return L"";
+    if (!g.nvidiaDisplays)
+        return L"None of your displays is connected to the NVIDIA graphics card, so the NVIDIA fix has nothing to act on. On many "
+               L"laptops the built-in screen runs through the integrated graphics. A monitor plugged into a port that is wired to "
+               L"the NVIDIA card works, and so does the built-in screen if the laptop can switch it to the NVIDIA card (often called "
+               L"MUX switch or Advanced Optimus).";
+    if (!g.vrrDisplays)
+        return L"G-SYNC is not switched on for any display, so there is no VRR flicker to reduce. If your display supports it, "
+               L"switch it on in NVIDIA Control Panel under Display > Set up G-SYNC.";
+    return L"";
 }
 
 // Whether the per-program floor choices can be offered: an NVIDIA display to work them out for.
@@ -341,6 +455,38 @@ void SetAmdFix(bool enabled) {
     }
 }
 
+// ---------------------------------------------------------------- which drivers can be used
+
+// Finds out which drivers can fix flicker. At start everything is asked and logged. Later, on
+// a display change (which is what installing, updating or restarting a graphics driver looks
+// like), only a driver that was not usable is asked again. True if that changed anything.
+bool ProbeDrivers(bool atStart) {
+    bool hadNvidia = g.nvidiaPresent, hadAmd = g.amdPresent;
+    if (!atStart && hadNvidia && hadAmd) return false;
+    g.gpus = gpu::List();
+    if (!hadNvidia) {
+        g.nvidiaStatus = nvidia::Probe();
+        g.nvidiaPresent = g.nvidiaStatus == nvidia::Status::Ready;
+    }
+    if (!hadAmd) {
+        AmdShutdown();   // asks afresh
+        g.amdPresent = AmdAvailable() != 0;
+        if (!AmdFixOn()) AmdShutdown();   // the driver library is only kept loaded while the fix is in use
+    }
+    if (atStart) {
+        for (const gpu::Adapter& adapter : g.gpus)
+            Log(L"graphics card: %ls (%ls, driver %ls)", adapter.name.empty() ? L"?" : adapter.name.c_str(), gpu::VendorName(adapter.vendor),
+                adapter.driverVersion.empty() ? L"unknown" : adapter.driverVersion.c_str());
+        if (g.gpus.empty()) Log(L"graphics card: none found");
+        return false;
+    }
+    if (g.nvidiaPresent == hadNvidia && g.amdPresent == hadAmd) return false;
+    Log(L"drivers changed: nvidia %d, amd %d", g.nvidiaPresent, g.amdPresent);
+    if (g.nvidiaPresent && !hadNvidia) Notify(L"The NVIDIA driver is ready: listed programs get their flicker reduced again.");
+    else if (g.amdPresent && !hadAmd) Notify(L"An AMD driver was found. Open the control panel to switch the fix on.");
+    return true;
+}
+
 // ---------------------------------------------------------------- deciding what to do
 
 void DriveHold(core::FocusHold& hold, bool listedFocused, void (*engage)(), void (*release)()) {
@@ -363,8 +509,9 @@ std::wstring StatusText(const std::wstring& exe, bool listed) {
     if (floorHeld) return exe + L": " + floor;
     if (freeSyncOff) return exe + L": FreeSync held off";
     if (AmdFixOn() && g.amdHold.Pending()) return exe + L": FreeSync about to be switched off";
-    if (!g.nvidiaPresent && !g.amdPresent) return exe + L": listed, but no NVIDIA or AMD driver was found";
+    if (!g.nvidiaPresent && !g.amdPresent) return exe + L": listed, but " + NoFix().brief;
     if (!NvidiaFixOn() && !AmdFixOn()) return exe + L": listed, but the fix is switched off";
+    if (NvidiaFixOn() && !AmdFixOn() && !g.nvidiaDisplays) return exe + L": listed, but no display is connected to the NVIDIA card";
     return exe + L": listed, but no display is in VRR mode";
 }
 
@@ -413,7 +560,7 @@ void ToggleProgram(const std::wstring& exe, bool likeGame, bool fromHotkey = fal
         MessageBeep(MB_ICONASTERISK);
         Log(L"%ls not added: a game, and the frame doubling setting is on", exe.c_str());
         Notify(exe + L" was not added: \"Reduce flicker in games near 60 fps\" already covers games. If it still flickers, "
-               L"for example on loading screens, add it from the tray menu.");
+               L"for example on loading screens, add it from the control panel.");
         return;
     }
     core::Floor floor;
@@ -428,10 +575,10 @@ void ToggleProgram(const std::wstring& exe, bool likeGame, bool fromHotkey = fal
     if (!adding) Notify(exe + L" removed from the list.");
     else if (NvidiaFixOn() && floor.mode == core::FloorMode::Game)
         Notify(exe + L" added as a game: while it has focus the refresh rate never drops below " + std::to_wstring(FloorHzHere(floor)) +
-               L" Hz, and VRR keeps working. You can change this in the tray menu.");
+               L" Hz, and VRR keeps working. You can change this in the control panel.");
     else if (NvidiaFixOn() || AmdFixOn()) Notify(exe + L" added. Its flicker is reduced while it has focus.");
-    else if (g.nvidiaPresent || g.amdPresent) Notify(exe + L" added, but the fix is switched off. Switch it on in the tray menu.", true);
-    else Notify(exe + L" added, but no NVIDIA or AMD driver was found, so there is nothing to fix it with.", true);
+    else if (g.nvidiaPresent || g.amdPresent) Notify(exe + L" added, but the fix is switched off. Switch it on in the control panel.", true);
+    else Notify(exe + L" added, but " + NoFix().brief + L", so there is nothing to fix it with.", true);
 }
 
 // Changes how far the refresh rate may drop for a listed program.
@@ -453,6 +600,7 @@ void OpenInNotepad(const std::wstring& path) {
 // Runs on either timer: picks up edits to apps.txt and anything no event announced, and
 // drives the engage and release delays.
 void OnTimer(UINT_PTR id) {
+    if (id == kTrayRetryTimerId) { RetryTrayIcon(); return; }
     if (g.config.ReloadAppsIfChanged()) Log(L"app list reloaded, %d programs", (int)g.config.apps.size());
     UpdateState();
     if (id == kSafetyTimerId) NvidiaKeep();
@@ -642,7 +790,7 @@ void OnLfcDone(int result) {
     done += L" are only doubled below " + minimum + L".";
     std::vector<std::wstring> floored = ProgramsWithLowFloor();
     if (floored.empty()) {
-        Notify(done + L" You can undo it in the tray menu.", reboot);
+        Notify(done + L" You can undo it in the control panel.", reboot);
         return;
     }
     std::wstring names;
@@ -678,12 +826,12 @@ void AddProgramRows(std::vector<ui::Item>& items, size_t block, const core::App&
     row.kind = ui::Kind::Program;
     row.id = base + kProgramExpand;
     row.title = app.exe;
-    if (FloorChoices()) {
-        row.text = FloorShortText(app.floor);
-        row.text[0] = towupper(row.text[0]);
-    }
-    else if (NvidiaFixOn() || AmdFixOn()) row.text = L"Flicker reduced while it is in front";
-    else row.text = L"Not fixed: the fix is switched off";
+    bool nothingToActOn = !g.amdPresent && !NvidiaDisplayProblem().empty();
+    if (!g.nvidiaPresent && !g.amdPresent) row.text = L"Not fixed: nothing on this PC can fix it";
+    else if (!NvidiaFixOn() && !AmdFixOn()) row.text = L"Not fixed: the fix is switched off";
+    else if (nothingToActOn) row.text = L"Not fixed: no G-SYNC display to act on";
+    else if (FloorChoices()) row.text = Capitalized(FloorShortText(app.floor));
+    else row.text = L"Flicker reduced while it is in front";
     if (app.exe == g.lastProgram) {
         row.badge = L"Just used";
         row.tone = ui::Tone::Good;
@@ -699,6 +847,7 @@ void AddProgramRows(std::vector<ui::Item>& items, size_t block, const core::App&
         caption.text = L"While it is in front, your " + std::to_wstring(g.display.modeHz) + L" Hz display";
         if (g.display.ownMinHz) caption.text += L" (lowest " + std::to_wstring(g.display.ownMinHz) + L" Hz)";
         caption.text += L" runs:";
+        if (g.vrrDisplays > 1) caption.text += L" (Other G-SYNC displays get the same share of their own rate.)";
         items.push_back(caption);
         auto choice = [&](const core::Floor& floor, UINT id, bool chosen) {
             ui::Item item;
@@ -731,13 +880,16 @@ ui::Panel BuildPanel() {
     const auto& apps = g.config.apps;
     std::wstring count = std::to_wstring(apps.size()) + (apps.size() == 1 ? L" program" : L" programs");
     if (!g.nvidiaPresent && !g.amdPresent) {
-        panel.status = L"No NVIDIA or AMD driver found, so there is nothing to reduce flicker with";
+        panel.status = Capitalized(NoFix().brief);
         panel.statusTone = ui::Tone::Warn;
     } else if (g.lfcBusy) {
         panel.status = L"Changing the driver setting\x2026";
         panel.statusTone = ui::Tone::Muted;
     } else if (!NvidiaFixOn() && !AmdFixOn()) {
         panel.status = L"Off: switch on a fix below to use it";
+        panel.statusTone = ui::Tone::Warn;
+    } else if (!g.amdPresent && !NvidiaDisplayProblem().empty()) {
+        panel.status = g.nvidiaDisplays ? L"On, but G-SYNC is off on every display" : L"On, but no display is on the NVIDIA card";
         panel.statusTone = ui::Tone::Warn;
     } else {
         panel.status = L"On, watching " + count;
@@ -756,6 +908,15 @@ ui::Panel BuildPanel() {
     std::wstring hotkeyTip = g.hotkeyOk ? L"Tip: press " + HotkeyText() + L" in any program to add it or take it off the list." : L"";
     if (g.config.hotkey.key && !g.hotkeyOk)
         add(ui::Kind::Note, L"", L"The hotkey " + HotkeyText() + L" is taken by another program. Change it in settings.ini.").tone = ui::Tone::Warn;
+    // what stands in the way, with what to do about it
+    std::vector<std::wstring> problems;
+    if (!g.nvidiaPresent && !g.amdPresent) problems.push_back(NoFix().advice);
+    else {
+        if (!NvidiaMissing().advice.empty()) problems.push_back(NvidiaMissing().advice);
+        if (!AmdMissing().advice.empty()) problems.push_back(AmdMissing().advice);
+        if (!NvidiaDisplayProblem().empty() && !g.amdPresent) problems.push_back(NvidiaDisplayProblem());
+    }
+    for (const std::wstring& problem : problems) add(ui::Kind::Note, L"", problem).tone = ui::Tone::Warn;
 
     // the program the user was just in, when it is not listed yet: one click to add it
     const core::App* last = g.config.FindApp(g.lastProgram);
@@ -849,6 +1010,8 @@ void ShowFallbackMenu() {
 
 void ShowPanel() {
     g.config.ReloadAppsIfChanged();
+    // G-SYNC may have been switched on in the meantime, which no message announces
+    if (g.nvidiaPresent && !g.vrrDisplays) SurveyDisplays();
     // the program the user was just in opens with its choices showing
     g.expandedProgram = g.config.FindApp(g.lastProgram) ? g.lastProgram : L"";
     NOTIFYICONIDENTIFIER icon = { sizeof icon, g.window, 1, {} };
@@ -920,6 +1083,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             OnLfcCommand();
         }
         return 0;
+    case WM_SHOW_PANEL:
+        Log(L"started again: opening the control panel");
+        if (!ui::PanelOpen()) ShowPanel();
+        return 0;
     case WM_LFC_DONE:
         OnLfcDone((int)wParam);
         RefreshPanel();
@@ -946,10 +1113,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         UpdateState();
         return 0;
     case WM_DISPLAYCHANGE:
+        ProbeDrivers(false);   // a driver installed, updated or restarted shows up as a display change
         SurveyDisplays();
         CheckLfc();   // a driver update restarts the driver, which changes the display mode
         UpdateState();
         NvidiaKeep();   // a mode change can reset the floor, and a new refresh rate needs a new one
+        RefreshPanel();
         return 0;
     case WM_ENDSESSION:
         if (wParam) ReleaseEverything();   // shutdown or sign-out
@@ -1003,16 +1172,16 @@ void ShowWelcome() {
     if (g.amdPresent)
         text += L"\x2022 AMD card found: to use the fix, open the control panel and switch on \"Reduce flicker for listed programs\". "
                 L"FreeSync is then off while a listed program is in front, and the screen may go black briefly at each switch.\n";
-    if (!g.nvidiaPresent && !g.amdPresent)
-        text += L"\x2022 No NVIDIA or AMD graphics driver was found on this PC, so there is nothing to reduce flicker with.\n";
+    if (!g.nvidiaPresent && !g.amdPresent) text += L"\x2022 " + NoFix().advice + L"\n";
+    else if (!NvidiaDisplayProblem().empty() && !g.amdPresent) text += L"\x2022 " + NvidiaDisplayProblem() + L"\n";
     if (!text.empty() && text.back() == L'\n') text.pop_back();
-    ShowDialog(L"VRR De-Flickerer is running", text);
+    ShowDialog(L"VRR De-Flickerer " VRR_VERSION_W L" is running", text);
 }
 
 // Finds the drivers and puts right whatever an earlier run left behind.
 void StartFixes() {
-    g.nvidiaPresent = nvidia::Available();
-    g.amdPresent = AmdAvailable() != 0;
+    Log(L"VRR De-Flickerer " VRR_VERSION_W L" on Windows %ls", WindowsVersion().c_str());
+    ProbeDrivers(true);
     Log(L"started: %d programs, nvidia %d (refresh floor %ls), amd %d (FreeSync switch %ls)", (int)g.config.apps.size(),
         g.nvidiaPresent, g.config.nvidiaFloor ? L"on" : L"off", g.amdPresent, g.config.amdFix ? L"on" : L"off");
     if (g.nvidiaPresent && !g.config.nvidiaFloorDisplays.empty()) {
@@ -1020,7 +1189,7 @@ void StartFixes() {
         NvidiaRelease();
     }
     SurveyDisplays();
-    if (!g.config.amdOffDisplays.empty()) {
+    if (!g.config.amdOffDisplays.empty() && g.amdPresent) {
         Log(L"amd: a previous run ended while holding FreeSync off; restoring it");
         AmdRelease();
     }
@@ -1040,13 +1209,26 @@ void LogRunCost() {
 int RunApp() {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // started again, probably because the tray icon was not found: show the running one's panel
+        HWND running = FindWindowW(kWindowClass, nullptr);
+        if (running) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(running, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(running, WM_SHOW_PANEL, 0, 0);
+            return 0;
+        }
         ShowDialog(L"VRR De-Flickerer is already running", L"Look for its icon in the system tray, next to the clock, and click it to open the control panel.");
         return 0;
     }
     g.config.LoadSettings();
     if (!g.config.hotkeyInFile) g.config.SaveSettings();   // so the hotkey can be found and changed there
     g.config.LoadApps();
-    if (!CreateTrayWindow()) return 1;
+    RefreshAutostart();   // the exe may have been moved since "Start with Windows" was ticked
+    if (!CreateTrayWindow()) {
+        Log(L"the app's window could not be created (error %lu)", GetLastError());
+        return 1;
+    }
     StartFixes();
 
     const core::Hotkey& hotkey = g.config.hotkey;
