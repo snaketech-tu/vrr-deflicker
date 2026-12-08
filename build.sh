@@ -15,5 +15,5 @@ for unit in main ui config nvidia lfc gpu util; do
 done
 ${CROSS}g++ -municode -mwindows -static -s -o VrrDeflicker.exe \
     $OUT/main.o $OUT/ui.o $OUT/config.o $OUT/nvidia.o $OUT/lfc.o $OUT/gpu.o $OUT/util.o $OUT/amd.o $OUT/app.res.o \
-    -lshell32 -luser32 -ladvapi32 -lsetupapi
+    -lshell32 -luser32 -ladvapi32 -lsetupapi -lcfgmgr32
 echo "built VrrDeflicker.exe"

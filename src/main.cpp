@@ -262,8 +262,11 @@ Reason NvidiaMissing() {
     return {};
 }
 
+// Only for AMD graphics that a display is connected to: the graphics built into a Ryzen CPU
+// are there on many PCs whose monitors are on another card, often without AMD's full driver.
+// And never while the NVIDIA fix works: then there is nothing the user needs to do.
 Reason AmdMissing() {
-    if (g.amdPresent || !gpu::Has(g.gpus, gpu::Vendor::Amd)) return {};
+    if (g.amdPresent || g.nvidiaPresent || !gpu::Has(g.gpus, gpu::Vendor::Amd, true)) return {};
     return { L"the AMD driver is too old or not installed",
              L"An AMD graphics card was found, but its driver does not offer the interface this app uses (ADLX). Install the "
              L"current AMD Software: Adrenalin Edition from amd.com, then restart the app." };
@@ -475,8 +478,9 @@ bool ProbeDrivers(bool atStart) {
     }
     if (atStart) {
         for (const gpu::Adapter& adapter : g.gpus)
-            Log(L"graphics card: %ls (%ls, driver %ls)", adapter.name.empty() ? L"?" : adapter.name.c_str(), gpu::VendorName(adapter.vendor),
-                adapter.driverVersion.empty() ? L"unknown" : adapter.driverVersion.c_str());
+            Log(L"graphics card: %ls (%ls, driver %ls, %ls)", adapter.name.empty() ? L"?" : adapter.name.c_str(), gpu::VendorName(adapter.vendor),
+                adapter.driverVersion.empty() ? L"unknown" : adapter.driverVersion.c_str(),
+                adapter.disabled ? L"disabled" : adapter.drivesDisplay ? L"drives a display" : L"no display connected");
         if (g.gpus.empty()) Log(L"graphics card: none found");
         return false;
     }

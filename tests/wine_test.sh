@@ -449,6 +449,15 @@ reset; settings ""; applist flickertest.exe
 tray_with VRRDEFLICKER_TEST_GPU=1002
 focus flickertest.exe 3
 check "an AMD card whose driver has no ADLX" has "$LOG" "focus: flickertest.exe: listed, but the AMD driver is too old or not installed"
+check "the log says the card drives a display" has "$LOG" "(AMD, driver "
+check "matched against Windows' display list" has "$LOG" ", drives a display)"
+stop_tray
+reset; settings ""; applist flickertest.exe
+tray_with VRRDEFLICKER_TEST_GPU=1002 VRRDEFLICKER_TEST_GPU_IDLE=1
+focus flickertest.exe 3
+check "AMD graphics with no display connected (a Ryzen CPU's): not taken for an AMD card" hasnt "$LOG" "the AMD driver is too old"
+check "so the general reason is given" has "$LOG" "focus: flickertest.exe: listed, but no NVIDIA or AMD driver was found"
+check "and the log says no display is connected to it" has "$LOG" ", no display connected)"
 stop_tray
 reset; cp "$T/nvapi64.dll" "$SYS32/"
 settings ""; applist flickertest.exe
