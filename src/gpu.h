@@ -14,13 +14,20 @@ struct Adapter {
     Vendor vendor;
     std::wstring name;            // as Device Manager shows it
     std::wstring driverVersion;   // "" if not known
+    bool drivesDisplay;           // a display on the desktop is connected to it. False for, say, the
+                                  // graphics built into a Ryzen or Intel CPU when the monitors are
+                                  // on the graphics card.
+    bool disabled;                // switched off in Device Manager (or by the BIOS): not counted at all
 };
 
 // The display adapters that are present. VRRDEFLICKER_TEST_GPU (a PCI vendor id such as
-// 10DE) makes every adapter count as that vendor's, for the end-to-end test under Wine.
+// 10DE) makes every adapter count as that vendor's, and VRRDEFLICKER_TEST_GPU_IDLE=1 makes
+// none of them drive a display, for the end-to-end test under Wine.
 std::vector<Adapter> List();
 
-bool Has(const std::vector<Adapter>& adapters, Vendor vendor);
+// True if there is an adapter of that vendor that is not disabled; with `driving`, only one
+// that drives a display.
+bool Has(const std::vector<Adapter>& adapters, Vendor vendor, bool driving = false);
 const wchar_t* VendorName(Vendor vendor);
 
 }  // namespace gpu
