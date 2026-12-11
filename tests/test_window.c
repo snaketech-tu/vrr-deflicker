@@ -1,7 +1,9 @@
 /* Test helper: a plain window that takes the foreground for a number of seconds.
- *   test_window.exe [seconds | Nms] [fullscreen]
+ *   test_window.exe [seconds | Nms] [fullscreen] [once]
  *                                        show a focused window for that long, then exit;
- *                                        "fullscreen" makes it cover the screen as a game does
+ *                                        "fullscreen" makes it cover the screen as a game does;
+ *                                        "once" takes the focus only at the start, without
+ *                                        taking it back from a window shown later
  *   test_window.exe hotkey               deliver the app's hotkey message to the tray app
  *   test_window.exe quit                 ask the tray app to exit cleanly
  *   test_window.exe menu                 open the tray app's control panel, as a click on its icon does
@@ -32,7 +34,11 @@ int main(int argc, char** argv) {
     /* "3" = three seconds, "300ms" = 300 milliseconds */
     int duration = argc > 1 ? atoi(argv[1]) : 5;
     if (!(argc > 1 && strstr(argv[1], "ms"))) duration *= 1000;
-    int fullscreen = argc > 2 && !strcmp(argv[2], "fullscreen");
+    int fullscreen = 0, once = 0;
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "fullscreen")) fullscreen = 1;
+        if (!strcmp(argv[i], "once")) once = 1;
+    }
     HWND window = fullscreen
         ? CreateWindowExW(0, L"STATIC", L"test window", WS_POPUP | WS_VISIBLE, 0, 0, GetSystemMetrics(SM_CXSCREEN),
                           GetSystemMetrics(SM_CYSCREEN), NULL, NULL, GetModuleHandleW(NULL), NULL)
@@ -46,7 +52,7 @@ int main(int argc, char** argv) {
     while (GetTickCount() < end) {
         MSG message;
         while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
-        if (GetForegroundWindow() != window) SetForegroundWindow(window);
+        if (!once && GetForegroundWindow() != window) SetForegroundWindow(window);
         Sleep(50);
     }
     /* Announced while the window still has the focus, as Windows sometimes does: the tray
