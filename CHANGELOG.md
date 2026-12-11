@@ -2,7 +2,10 @@
 
 All notable changes to VRR De-Flickerer. Versions follow [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-11
+
+Updating from 1.1.0? This release also has the fix of 1.1.1, which was not released on its
+own: no AMD warning for the switched-off graphics of a Ryzen CPU.
 
 ### Changed
 - **Several monitors (NVIDIA):** the refresh floor now goes only on the display the listed
@@ -108,7 +111,7 @@ First public release.
 - AMD, opt-in and experimental: FreeSync switched off while a listed program has focus.
 - Hotkey Ctrl+Alt+Shift+V to add or remove the focused program; `apps.txt` program list.
 
-[Unreleased]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.1...HEAD
-[1.1.1]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.0...v1.1.1
+[1.2.0]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.0...v1.2.0
+[1.1.1]: https://github.com/snaketech-tu/vrr-deflicker/pull/4
 [1.1.0]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/snaketech-tu/vrr-deflicker/releases/tag/v1.0.0
