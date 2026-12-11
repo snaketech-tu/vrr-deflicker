@@ -220,7 +220,7 @@ It works with the keyboard too: arrow keys or Tab to move, Enter or Space to cho
 | Part | Meaning |
 | --- | --- |
 | Status line | Whether the fix is on and how many programs it watches, or what is missing. |
-| Just used | Shown when the program you were last in is not listed: *Add to list* does the same as the hotkey. A program that ran full screen is added as a game. |
+| Just used | Shown when the program you were last in is not listed: *Add to list* does the same as the hotkey. A program that ran full screen is added as a game. Right after the app started, before any program took focus, it is the program whose window is on top. |
 | Programs on your list | Every listed program with its setting. Click one to see how far the refresh rate may drop while it has focus (steady, or a floor for games), and *Remove from list*. The program you were last in comes first, opened. |
 | Reduce flicker for listed programs | The fix itself, on or off. Shown for the graphics driver the app found; with both an NVIDIA and an AMD driver there is one switch for each. |
 | Reduce flicker in games near 60 fps | NVIDIA only, opt-in: the driver setting described in [Games near 60 fps](#games-near-60-fps-nvidia-experimental). Says with your display's numbers what it changes and what it costs, and asks before it changes anything. |

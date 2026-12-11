@@ -39,6 +39,9 @@ All notable changes to VRR De-Flickerer. Versions follow [semantic versioning](h
 - The driver setting's questions can no longer be opened twice, and its helper no longer
   needs a waiting thread (a failed thread start could leave the app "busy" for good).
 - A new `apps.txt` written at the first start now names the display's range at its top.
+- **The panel's "Just used" card was missing right after the app started** (from Explorer,
+  or at sign-in), because no program had taken focus yet. It now offers the program whose
+  window is on top, and the panel says how to add a program when there is none.
 
 ### Project
 - The `VRRDEFLICKER_TEST_*` environment switches exist only in a test build
