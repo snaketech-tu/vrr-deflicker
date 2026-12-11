@@ -36,7 +36,7 @@ VT=$WORK/prefix/drive_c/vrrtest
 BIN=$WORK/prefix/drive_c/bin
 mkdir -p "$VT" "$BIN" "$APPDATA"
 cp build/test/VrrDeflicker.exe "$BIN/"
-for name in flickertest othertest tool; do cp "$T/test_window.exe" "$BIN/$name.exe"; done
+for name in flickertest othertest tool searchhost; do cp "$T/test_window.exe" "$BIN/$name.exe"; done
 LOG=$APPDATA/log.txt
 
 check() {   # check "description" command...
@@ -594,6 +594,24 @@ settings "nvidiaOwnInterval=2147881090:33334"; applist flickertest.exe
 start_tray
 check "the note now has what the display reports" has "$APPDATA/settings.ini" "nvidiaOwnInterval=2147881090:20833"
 stop_tray
+fi
+
+if scenario 19; then
+echo "== 19. the panel offers the program the user was in, also when none took focus since the start"
+reset; settings ""; applist flickertest.exe
+focus othertest.exe 25 &   # the program the user was in
+sleep 3
+focus searchhost.exe 25 &  # then a window of Windows itself (search) took the focus: not a program to list
+sleep 3
+start_tray
+check "no program had focus since the start" hasnt "$LOG" "othertest.exe"
+(cd "$BIN" && wine "C:\\bin\\tool.exe" menu); sleep 2
+check "opening the panel offers the topmost program window" has "$LOG" "panel: no program had focus since the start; offering othertest.exe"
+(cd "$BIN" && wine "C:\\bin\\tool.exe" command 100); sleep 2
+check "and one click adds it" has "$APPDATA/apps.txt" "othertest.exe"
+(cd "$BIN" && wine "C:\\bin\\tool.exe" key 27); sleep 1
+stop_tray
+wait
 fi
 
 kill_wine

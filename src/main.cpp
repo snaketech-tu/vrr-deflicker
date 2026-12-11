@@ -272,6 +272,43 @@ void ReadFocus() {
     }
 }
 
+// True for a window the user is not looking at although it counts as visible: on another
+// virtual desktop, or a suspended Store app. DWM says so; without it nothing is cloaked.
+bool Cloaked(HWND window) {
+    typedef HRESULT(WINAPI * GetAttributeFn)(HWND, DWORD, void*, DWORD);
+    static GetAttributeFn get = [] {
+        HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return dwm ? (GetAttributeFn)(void*)GetProcAddress(dwm, "DwmGetWindowAttribute") : nullptr;
+    }();
+    const DWORD kDwmCloaked = 14;   // DWMWA_CLOAKED
+    DWORD cloaked = 0;
+    return get && SUCCEEDED(get(window, kDwmCloaked, &cloaked, sizeof cloaked)) && cloaked;
+}
+
+// When no program has taken focus since the app started (it was started from Explorer or at
+// sign-in, and the panel opened right after), the program the user was in is the topmost
+// window of another program in Windows' z-order. Ordinary windows only: visible, not
+// minimised, not a tool window or a dialog owned by another, and with a title.
+void GuessLastProgram() {
+    if (!g.lastProgram.empty()) return;
+    EnumWindows([](HWND window, LPARAM) -> BOOL {
+        if (!IsWindowVisible(window) || IsIconic(window) || GetWindow(window, GW_OWNER) || !GetWindowTextLengthW(window)) return TRUE;
+        if ((GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) || Cloaked(window)) return TRUE;
+        RECT area;
+        if (!GetWindowRect(window, &area) || area.right <= area.left || area.bottom <= area.top) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        if (pid == GetCurrentProcessId()) return TRUE;
+        std::wstring exe = Lower(core::BaseName(WindowExePath(window)));
+        if (exe.empty() || IsShellProcess(exe)) return TRUE;
+        g.lastProgram = exe;
+        g.lastProgramDevice = MonitorDevice(window);
+        g.lastProgramFullscreen = LooksLikeGame(window);
+        return FALSE;
+    }, 0);
+    if (!g.lastProgram.empty()) Log(L"panel: no program had focus since the start; offering %ls, the topmost one", g.lastProgram.c_str());
+}
+
 // ---------------------------------------------------------------- what the PC can do
 
 // Why a vendor's fix is not available although its card may be there, in a short form for
@@ -1119,6 +1156,9 @@ ui::Panel BuildPanel() {
         for (size_t i = 0; i < apps.size(); i++)
             if (&apps[i] != last) AddProgramRows(items, i, apps[i]);
     }
+    if (g.lastProgram.empty() && !apps.empty())
+        add(ui::Kind::Note, L"", L"To add a program, click into it, then open this panel again: it shows up at the top with a button "
+                                 L"to add it.");
     if (last || g.lastProgram.empty()) {
         if (!hotkeyTip.empty()) add(ui::Kind::Note, L"", hotkeyTip);
     }
@@ -1191,6 +1231,7 @@ void ShowPanel() {
     g.config.ReloadAppsIfChanged();
     // G-SYNC may have been switched on in the meantime, which no message announces
     if (g.nvidiaPresent && !g.vrrDisplays) SurveyDisplays();
+    GuessLastProgram();
     // the program the user was just in opens with its choices showing
     g.expandedProgram = g.config.FindApp(g.lastProgram) ? g.lastProgram : L"";
     NOTIFYICONIDENTIFIER icon = { sizeof icon, g.window, 1, {} };
