@@ -2,6 +2,52 @@
 
 All notable changes to VRR De-Flickerer. Versions follow [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Several monitors (NVIDIA):** the refresh floor now goes only on the display the listed
+  program is on, and moves with it to another display. The other displays keep VRR. The
+  panel's numbers are for the display the program you were just in is on.
+- **Floors above half the full rate** (three quarters, or a number set by hand): the panel and
+  `apps.txt` now say that a game running between half the full rate and the floor may
+  stutter there, because the range no longer spans a factor of two.
+- **Less work while idle and on Alt+Tab:** edits to `apps.txt` are announced by Windows
+  instead of looked for every two seconds; the safety check runs every five seconds; the
+  quick follow-up timer is set once for the moment something is due instead of firing
+  every 250 ms; the NVIDIA driver library stays loaded for a minute after its last use
+  instead of being loaded and started again on every visit to a listed program; and
+  `settings.ini` is written in one piece (temporary file, then replaced) and only when
+  something in it changed.
+- The log is trimmed while the app runs, not only at start.
+
+### Fixed
+- **A driver that stopped answering** (at sign-in, or while it restarts) no longer leaves
+  the fix paused until the app is restarted: it is asked again after 10 seconds, then less
+  and less often (up to every 5 minutes), and at once when the displays change.
+- **Waking from sleep** and display changes now give a display its own range back if it was
+  off, disconnected or not in G-SYNC mode when the floor came off.
+- **G-SYNC switched on while a listed program has focus** now puts the floor on at once.
+- **A display that keeps refusing the floor** is no longer asked again every few seconds:
+  after three refusals in a row it is left alone until the focus changes.
+- **A display's noted own range that is out of date** (changed with CRU, or another monitor
+  on the same output) is replaced with what the display reports when it is seen without a
+  floor, and if the driver refuses the noted value, the longest one it accepts is found.
+- **Store apps** are recognised by their own exe instead of `ApplicationFrameHost.exe`, and
+  a game whose anti-cheat does not let other programs open its process is still recognised
+  by its file name. A program that cannot be looked up is no longer looked up again on every
+  tick.
+- The driver setting's questions can no longer be opened twice, and its helper no longer
+  needs a waiting thread (a failed thread start could leave the app "busy" for good).
+- A new `apps.txt` written at the first start now names the display's range at its top.
+
+### Project
+- The `VRRDEFLICKER_TEST_*` environment switches exist only in a test build
+  (`-DVRRDEFLICKER_TEST`), which `tests/wine_test.sh` builds; `tests/run.sh` checks that the
+  release exe has none.
+- New end-to-end scenarios: the driver library's idle time, display changes and waking from
+  sleep, a driver that does not answer at first, a display that keeps refusing the floor,
+  and a stale note of a display's range.
+
 ## [1.1.1] - 2026-12-08
 
 ### Fixed
@@ -59,6 +105,7 @@ First public release.
 - AMD, opt-in and experimental: FreeSync switched off while a listed program has focus.
 - Hotkey Ctrl+Alt+Shift+V to add or remove the focused program; `apps.txt` program list.
 
+[Unreleased]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.1...HEAD
 [1.1.1]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/snaketech-tu/vrr-deflicker/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/snaketech-tu/vrr-deflicker/releases/tag/v1.0.0

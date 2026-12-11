@@ -30,6 +30,9 @@ enum class FloorMode {
     Game,     // to half the full rate. Every frame rate still has a multiple inside the remaining
               // range, so VRR keeps working, but the slow rates that flicker most are cut off.
     Strong,   // to three quarters of the full rate. Less flicker still, VRR only above that.
+              // The range then spans less than a factor of two, so a frame rate between half
+              // the full rate and the floor has no multiple inside it: those frames are paced
+              // as on a display without VRR (FloorKeepsVrr).
     Custom,   // to `hz`, written by hand in apps.txt
 };
 
@@ -53,6 +56,12 @@ inline unsigned FloorHz(const Floor& floor, unsigned modeHz, unsigned ownMinHz) 
     }
     return std::max(std::min(hz, modeHz), std::min(ownMinHz, modeHz));
 }
+
+// True if every frame rate below the mode's rate still has a multiple in [floorHz, modeHz],
+// so the driver can show it by repeating frames and VRR keeps working all the way down.
+// False above half the mode's rate: a frame rate between modeHz / 2 and floorHz then fits
+// neither once (below the floor) nor twice (above the mode's rate), and is paced unevenly.
+inline bool FloorKeepsVrr(unsigned floorHz, unsigned modeHz) { return modeHz && floorHz * 2 <= modeHz; }
 
 // A program on the user's list.
 struct App {
@@ -133,11 +142,15 @@ inline std::wstring FormatAppList(const std::vector<App>& apps, unsigned minHz =
         L"#   (nothing)  steady: the display stays at its full rate. Best for desktop programs.\r\n"
         L"#   game       never below half the full rate. VRR keeps working. Best for games.\r\n"
         L"#   strong     never below three quarters of the full rate. For games that still flicker.\r\n"
-        L"#   a number   never below that many Hz, for example: mygame.exe 100\r\n";
+        L"#   a number   never below that many Hz, for example: mygame.exe 100\r\n"
+        L"# Above half the full rate (as with strong), a game running from half the full rate up\r\n"
+        L"# to the floor is paced as on a display without VRR, so it may stutter there.\r\n";
     if (minHz && maxHz > minHz)
         text += L"# On your display a number makes sense between " + std::to_wstring(minHz + 1) + L" and " + std::to_wstring(maxHz) +
                 L": " + std::to_wstring(minHz) + L" Hz is as low as\r\n# the display goes by itself, " + std::to_wstring(maxHz) +
                 L" is the same as steady. The higher, the less flicker and the less VRR.\r\n";
+    if (minHz && maxHz / 2 > minHz)
+        text += L"# Up to " + std::to_wstring(maxHz / 2) + L" VRR keeps working for every frame rate.\r\n";
     for (const auto& app : apps) {
         std::wstring word = FloorWord(app.floor);
         text += app.exe + (word.empty() ? L"" : L" " + word) + L"\r\n";
@@ -210,6 +223,39 @@ inline std::wstring FormatIds(const std::vector<uint64_t>& ids) {
     return text;
 }
 
+// An .ini file with one section, as GetPrivateProfileString reads it: "[name]" and a
+// "key=value" line per entry.
+inline std::wstring FormatIni(const std::wstring& section, const std::vector<std::pair<std::wstring, std::wstring>>& entries) {
+    std::wstring text = L"[" + section + L"]\r\n";
+    for (const auto& entry : entries) text += entry.first + L"=" + entry.second + L"\r\n";
+    return text;
+}
+
+// The value noted for `key` in `pairs`, 0 if there is none.
+inline uint64_t PairValue(const Pairs& pairs, uint64_t key) {
+    for (const auto& pair : pairs)
+        if (pair.first == key) return pair.second;
+    return 0;
+}
+
+inline void ForgetPair(Pairs* pairs, uint64_t key) {
+    pairs->erase(std::remove_if(pairs->begin(), pairs->end(), [&](const auto& pair) { return pair.first == key; }), pairs->end());
+}
+
+// Notes in `own` what a display reports as the longest time between two refreshes it has by
+// itself (microseconds), to put back when a refresh floor comes off. Values up to
+// `shortestFloorUs` (plus rounding) could be a floor and are never noted.
+// `trusted`: nothing of ours can be on the display (no floor held or owed, and the value is
+// none this run has set), so the report replaces what was noted: the display's range, or the
+// monitor on that output, may have changed. Otherwise only a longer value is taken, so a
+// floor left behind is never mistaken for the display's own.
+inline void NoteOwnInterval(Pairs* own, uint64_t id, uint64_t reportedUs, uint64_t shortestFloorUs, bool trusted) {
+    if (reportedUs <= shortestFloorUs + 2) return;
+    auto known = std::find_if(own->begin(), own->end(), [&](const auto& pair) { return pair.first == id; });
+    if (known == own->end()) own->emplace_back(id, reportedUs);
+    else if (trusted || known->second < reportedUs) known->second = reportedUs;
+}
+
 // Decides when something should be held while a listed program has focus, with a delay
 // on both edges so quick Alt+Tab trips do not toggle it back and forth.
 class FocusHold {
@@ -243,6 +289,17 @@ public:
     // True while a delay is running, so Update has to be called again soon even if the
     // focus does not change.
     bool Pending() const { return focused_ != engaged_; }
+
+    // While Pending: how long until Update would engage or release, so a single timer can be
+    // set for that moment instead of calling Update over and over. 0 otherwise or if overdue.
+    uint64_t DueInMs(uint64_t nowMs) const {
+        uint64_t since, delay;
+        if (focused_ && !engaged_) { since = focusedSince_; delay = engageDelay_; }
+        else if (!focused_ && engaged_) { since = lastFocused_; delay = releaseDelay_; }
+        else return 0;
+        uint64_t passed = nowMs - since;
+        return passed >= delay ? 0 : delay - passed;
+    }
 
     // Forget everything, e.g. after the hold was dropped from outside.
     void Reset() { engaged_ = false; focused_ = false; }

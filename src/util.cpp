@@ -1,4 +1,5 @@
 #include "util.h"
+#include <tlhelp32.h>
 #include <cstdarg>
 #include <cstdio>
 
@@ -36,9 +37,8 @@ bool ReadTextFile(const std::wstring& path, std::wstring& text) {
     return true;
 }
 
-static bool WriteBytes(const std::wstring& path, const std::string& bytes, bool append) {
-    HANDLE file = CreateFileW(path.c_str(), append ? FILE_APPEND_DATA : GENERIC_WRITE, kShareAll, nullptr,
-                              append ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+static bool WriteBytes(const std::wstring& path, const std::string& bytes) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, kShareAll, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     BOOL ok = WriteFile(file, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
@@ -47,7 +47,7 @@ static bool WriteBytes(const std::wstring& path, const std::string& bytes, bool 
 }
 
 bool WriteTextFile(const std::wstring& path, const std::wstring& text) {
-    return WriteBytes(path, ToUtf8(text), false);
+    return WriteBytes(path, ToUtf8(text));
 }
 
 static unsigned long long ToNumber(const FILETIME& time) {
@@ -61,14 +61,18 @@ unsigned long long FileWriteTime(const std::wstring& path) {
 }
 
 static std::wstring g_logPath;
+static const LONGLONG kLogLimit = 512 * 1024;
+
+// Keeps the log from growing without bound: one previous generation is kept.
+static void RotateLog() {
+    MoveFileExW(g_logPath.c_str(), (g_logPath + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+}
 
 void LogInit(const std::wstring& path) {
     g_logPath = path;
-    // keep the log from growing without bound: one previous generation is kept
     WIN32_FILE_ATTRIBUTE_DATA data;
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) &&
-        (data.nFileSizeHigh || data.nFileSizeLow > 512 * 1024))
-        MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) && (data.nFileSizeHigh || data.nFileSizeLow > kLogLimit))
+        RotateLog();
 }
 
 void Log(const wchar_t* format, ...) {
@@ -85,8 +89,17 @@ void Log(const wchar_t* format, ...) {
     _snwprintf(stamp, 47, L"%04d-%02d-%02d %02d:%02d:%02d.%03d  ", now.wYear, now.wMonth, now.wDay, now.wHour,
                now.wMinute, now.wSecond, now.wMilliseconds);
     stamp[47] = 0;
-    // one append per line, so a line is never half written when the log is read
-    WriteBytes(g_logPath, ToUtf8(std::wstring(stamp) + message + L"\r\n"), true);
+    // One append per line, with the file closed in between, so a line is never half written
+    // when the log is read, and Notepad can always open it.
+    std::string line = ToUtf8(std::wstring(stamp) + message + L"\r\n");
+    HANDLE file = CreateFileW(g_logPath.c_str(), FILE_APPEND_DATA, kShareAll, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, line.data(), (DWORD)line.size(), &written, nullptr);
+    LARGE_INTEGER size = {};
+    bool full = GetFileSizeEx(file, &size) && size.QuadPart > kLogLimit;
+    CloseHandle(file);
+    if (full) RotateLog();   // a long run keeps to the same limit as the start
 }
 
 std::wstring ExePath() {
@@ -95,15 +108,61 @@ std::wstring ExePath() {
     return std::wstring(path, n);
 }
 
-std::wstring WindowExePath(HWND window) {
+// Full path of a process's exe, or only its file name where the process cannot be opened.
+static std::wstring ProcessPath(DWORD pid) {
     std::wstring path;
-    DWORD pid = 0;
-    if (!window || !GetWindowThreadProcessId(window, &pid) || !pid) return path;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!process) return path;
-    wchar_t buffer[1024];
-    DWORD n = 1024;
-    if (QueryFullProcessImageNameW(process, 0, buffer, &n)) path.assign(buffer, n);
-    CloseHandle(process);
+    if (process) {
+        wchar_t buffer[1024];
+        DWORD n = 1024;
+        if (QueryFullProcessImageNameW(process, 0, buffer, &n)) path.assign(buffer, n);
+        CloseHandle(process);
+    }
+    if (!path.empty()) return path;
+    // A protected process (some games' anti-cheat) can refuse even that. The list of running
+    // processes still names it, without opening it.
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return path;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        if (entry.th32ProcessID == pid) { path = entry.szExeFile; break; }
+    CloseHandle(snapshot);
     return path;
+}
+
+static bool EndsWith(const std::wstring& text, const wchar_t* tail) {
+    std::wstring end = tail;
+    return text.size() >= end.size() && Lower(text.substr(text.size() - end.size())) == end;
+}
+
+std::wstring WindowExePath(HWND window) {
+    DWORD pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) || !pid) return L"";
+    std::wstring path = ProcessPath(pid);
+    // A Store app's window belongs to ApplicationFrameHost.exe; the app's own process owns a
+    // window inside it.
+    if (EndsWith(path, L"\\applicationframehost.exe") || Lower(path) == L"applicationframehost.exe") {
+        struct Search { DWORD host, app; } search = { pid, 0 };
+        EnumChildWindows(window, [](HWND child, LPARAM param) -> BOOL {
+            Search* s = (Search*)param;
+            DWORD owner = 0;
+            GetWindowThreadProcessId(child, &owner);
+            if (owner && owner != s->host) { s->app = owner; return FALSE; }
+            return TRUE;
+        }, (LPARAM)&search);
+        if (search.app) {
+            std::wstring app = ProcessPath(search.app);
+            if (!app.empty()) path = app;
+        }
+    }
+    return path;
+}
+
+std::wstring MonitorDevice(HWND window) {
+    if (!window) return L"";
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info)) return L"";
+    return info.szDevice;
 }
