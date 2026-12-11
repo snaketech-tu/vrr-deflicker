@@ -14,5 +14,8 @@ echo "### vendor header check"
 bash tests/abi_check.sh
 echo "### build"
 sh build.sh
+# the test switches (VRRDEFLICKER_TEST_*) exist only in the test build
+if strings -el VrrDeflicker.exe | grep -q VRRDEFLICKER_TEST; then echo "FAIL  the release build reads test switches"; exit 1; fi
+echo "release build has no test switches"
 echo "### end-to-end under Wine"
 bash tests/wine_test.sh

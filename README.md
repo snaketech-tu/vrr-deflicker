@@ -61,7 +61,7 @@ is missing, the control panel says what, and what to do about it.
 | **AMD card** with a display connected, current AMD Software: Adrenalin Edition | The FreeSync switch, opt-in and experimental. Needs the driver's ADLX interface (`amdadlx64.dll`), which older drivers do not have; the panel says so if it is missing. |
 | **Intel graphics** only | Not supported: Intel has no public interface for this. The panel says so. |
 | **Graphics built into the CPU** (Ryzen, Intel) next to a graphics card | Ignored while no display is connected to them, and when switched off in Device Manager or the BIOS. |
-| **Several monitors** | The fix acts on every G-SYNC display while a listed program has focus. Each display gets a floor worked out from its own refresh rate and VRR range; the panel shows the numbers of the fastest G-SYNC display. |
+| **Several monitors** | NVIDIA: the floor goes only on the display the listed program is on, worked out from that display's own refresh rate and VRR range, and moves with the program. The other displays keep VRR. The panel shows the numbers of the display the program you were just in is on. AMD: FreeSync is switched on every FreeSync display, because AMD's interface gives no reliable way to tell which display shows which window. |
 | **Display scaling** (125 %, 150 %, 200 % ...) | The panel and dialogs are sharp at any scaling and follow a monitor's scaling when moved to it. |
 
 ## Why the flicker happens
@@ -129,14 +129,20 @@ monitor whose VRR range starts at 48 Hz they read:
 | --- | --- | --- |
 | **Steady 165 Hz** | The display stays at its full rate. No flicker, no VRR. | Desktop programs. The default. |
 | **Never below 82 Hz** (half the full rate) | The rate moves freely between 82 and 165 Hz. A loading screen at 10 fps can no longer pull the panel down to 48 Hz, and because the range still spans a factor of two, the driver can show any lower frame rate by repeating frames. | Games. The default for a program you add while it runs full screen. |
-| **Never below 124 Hz** (three quarters) | Less room for the rate to move, so less flicker. VRR only helps above 124 fps. | Games that still flicker with the choice above. |
+| **Never below 124 Hz** (three quarters) | Less room for the rate to move, so less flicker. VRR only helps above 124 fps: the range no longer spans a factor of two, so a game running between 82 and 124 fps fits neither once nor twice and is paced as on a display without VRR, which can stutter. The panel says so. | Games that still flicker with the choice above, and mostly run above the floor. |
 
 The control panel names the lowest rate your display goes to by itself, so you can see how much room
 there is. A choice that would change nothing on your display, because it does not go that low
 anyway, is left out. For any other value, write the number of Hz after the program's name in
 the program list, for example `mygame.exe 100`. The top of that file says which numbers make
-sense on your display. A number below the display's own minimum or above its full rate is
-brought back into that range.
+sense on your display, and up to which one VRR keeps working for every frame rate (half the
+full rate; above it the same stutter as with three quarters applies). A number below the
+display's own minimum or above its full rate is brought back into that range.
+
+A floor below the full rate moves the frame doubling described in
+[Games near 60 fps](#games-near-60-fps-nvidia-experimental) up to the floor: a game hovering
+right at the floor's rate keeps switching between one and two refreshes per frame there. If
+that shows, pick the steady rate for that game, or keep its frame rate clear of the floor.
 
 Only the steady floor is confirmed on real hardware so far. How much flicker is left between
 half and full rate depends on the panel.
@@ -186,13 +192,17 @@ should read about 55 Hz with the setting (about 110 Hz without).
 
 ## Resource use and overlays
 
-- **While idle** the app sleeps until Windows reports a focus change. Besides that it wakes
-  once every two seconds for a moment to notice edits to `apps.txt`. It holds no graphics
-  device and no driver library.
+- **While idle** the app sleeps until Windows reports a focus change or an edit to
+  `apps.txt`. Besides that it wakes once every five seconds for a moment, in case Windows
+  missed announcing something. It holds no graphics device, and no driver library once the
+  NVIDIA one has gone unused for a minute.
 - **While a fix is held** the driver does the work. The NVIDIA driver library stays loaded
-  for that time only, and every two seconds the app asks the driver whether the floor is
-  still there and sets it again if not. The AMD driver library is loaded only while the AMD
-  fix is switched on.
+  for that time and a minute after, so switching back and forth between programs does not
+  load and start the driver every time. Every five seconds the app asks the driver whether
+  the floor is still there and sets it again if not; a display that refuses three times in
+  a row is left alone until the focus changes. The AMD driver library is loaded only while
+  the AMD fix is switched on.
+- **Settings** are written in one piece and only when something in them changed.
 - **Overlays:** the app creates no window you can see, no Direct3D, OpenGL or Vulkan surface,
   and loads nothing into other programs. Steam, NVIDIA, Discord, Xbox Game Bar and RivaTuner
   or MSI Afterburner therefore have nothing to hook and do not take it for a game.
@@ -224,7 +234,15 @@ Settings, the program list and the log are in `%APPDATA%\VrrDeflicker`.
 ## Good to know
 
 - **The fix covers the whole display**, not one window. While a listed program has focus,
-  a game running beside it on the same display has no VRR either.
+  a game running beside it on the same display has no VRR either. On NVIDIA, displays the
+  listed program is not on are left alone; on AMD every FreeSync display is switched.
+- **Store apps and protected games:** a Store app is recognised by its own exe, not by the
+  frame Windows draws around it (`ApplicationFrameHost.exe`). A game whose anti-cheat does
+  not let other programs look at its process is still recognised by its file name.
+- **Driver restarts, updates and sleep:** a driver that does not answer (at sign-in, or
+  while it restarts) is asked again after 10 seconds, then less and less often, and at once
+  when the displays change or the PC wakes up. A display that could not be given its own
+  range back because it was off or not in VRR mode gets it then.
 - **Undoing everything:** exit the app. It puts the display back whenever a listed program
   loses focus, when it exits, and when Windows shuts down. It changes nothing else on the
   system besides its own folder, one autostart entry if you tick *Start with Windows*, and the
@@ -235,7 +253,10 @@ Settings, the program list and the log are in `%APPDATA%\VrrDeflicker`.
 - **Taking the refresh floor off:** before the floor goes on, the app notes the display's own
   longest time between refreshes (`nvidiaOwnInterval` in `settings.ini`) and writes that
   value back when the floor comes off. Asking the driver for "the default" instead is
-  accepted but leaves the floor in place, which would cost games their VRR range.
+  accepted but leaves the floor in place, which would cost games their VRR range. The note
+  follows the display: seen without a floor, it takes what the display reports, so a range
+  changed with CRU or another monitor on the same output is picked up. If the driver refuses
+  the noted value, the app asks it for the longest one it accepts instead.
 - **What the app did and when** is in the log: the app's and Windows' version, the graphics
   cards and their driver versions, one line whenever the fix for the focused program
   changes, and what the NVIDIA driver reports about each display's VRR state and maximum
@@ -305,8 +326,9 @@ to it.
 bash tests/run.sh
 ```
 
-1. **Unit tests** for the portable logic: list parsing, focus timing, hotkey parsing and
-   the floor's arithmetic, including the per-program choices.
+1. **Unit tests** for the portable logic: list parsing, focus timing, hotkey parsing, the
+   floor's arithmetic including the per-program choices, and the bookkeeping of each
+   display's own range.
 2. **Vendor header check:** the app talks to the drivers through hand-written declarations
    (`src/nvidia_abi.h`, `src/adlx_abi.h`). This step downloads NVIDIA's and AMD's SDK
    headers and verifies struct layouts, function ids, vtable slots and constants against
@@ -318,8 +340,12 @@ bash tests/run.sh
    recovery after being killed, the frame doubling setting (asking first, writing it
    through the elevated helper, undo, noticing that a driver update removed it), and the
    messages for other hardware: Intel only, an NVIDIA or AMD card without a usable driver,
-   a laptop whose screen is not on the NVIDIA card, G-SYNC switched off. Wine cannot
-   restart a display driver, so there the helper reports that a restart of Windows is needed.
+   a laptop whose screen is not on the NVIDIA card, G-SYNC switched off; also the driver
+   library's idle time, display changes and waking from sleep, a driver that does not
+   answer at first, a display that keeps refusing the floor, and a stale note of a display's
+   range. Wine cannot restart a display driver, so there the helper reports that a restart
+   of Windows is needed. These run a test build of the exe (`VRRDEFLICKER_TEST`), which adds
+   environment switches the release build does not have; `run.sh` checks that.
 
 The mock drivers prove the app's own logic. What a real driver does with the calls is only
 known for the hardware named above.

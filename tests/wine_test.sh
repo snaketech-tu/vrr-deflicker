@@ -1,6 +1,8 @@
 #!/bin/bash
-# End-to-end test: runs the real VrrDeflicker.exe under Wine against test doubles of the
-# NVIDIA and AMD driver DLLs (tests/mock_*.c) and checks what it did to them.
+# End-to-end test: runs VrrDeflicker.exe under Wine against test doubles of the NVIDIA and
+# AMD driver DLLs (tests/mock_*.c) and checks what it did to them. The exe is built from the
+# same sources with VRRDEFLICKER_TEST, which only adds the VRRDEFLICKER_TEST_* environment
+# switches the scenarios use (the release build has none of them).
 # Needs: wine64, xvfb, x86_64-w64-mingw32-gcc. Run from anywhere: bash tests/wine_test.sh
 # ONLY="<numbers>" runs only those scenarios.
 set -u
@@ -17,6 +19,7 @@ mkdir -p "$T"
 $CC -std=c11 -O1 -Wall -Wextra -shared -o "$T/nvapi64.dll" tests/mock_nvapi.c || exit 1
 $CC -std=c11 -O1 -Wall -Wextra -shared -o "$T/amdadlx64.dll" tests/mock_adlx.c || exit 1
 $CC -std=c11 -O1 -Wall -Wextra -mwindows -o "$T/test_window.exe" tests/test_window.c || exit 1
+DEFINES=-DVRRDEFLICKER_TEST OUT=build/test EXE=build/test/VrrDeflicker.exe sh build.sh >/dev/null || exit 1
 
 # Wine wants a clean, complete environment (it crashes without USER, for one).
 run() { env -i HOME="$WORK" USER=tester LOGNAME=tester PATH=/usr/bin:/bin DISPLAY="$DISPLAY" \
@@ -32,7 +35,7 @@ APPDATA=$WORK/prefix/drive_c/users/tester/AppData/Roaming/VrrDeflicker
 VT=$WORK/prefix/drive_c/vrrtest
 BIN=$WORK/prefix/drive_c/bin
 mkdir -p "$VT" "$BIN" "$APPDATA"
-cp VrrDeflicker.exe "$BIN/"
+cp build/test/VrrDeflicker.exe "$BIN/"
 for name in flickertest othertest tool; do cp "$T/test_window.exe" "$BIN/$name.exe"; done
 LOG=$APPDATA/log.txt
 
@@ -50,9 +53,11 @@ wait_for_more() {   # wait_for_more "text" <count before>: until the log has mor
     echo "  FAIL  timed out waiting for \"$1\" in the log"; FAILED=$((FAILED + 1))
 }
 # The log outlives restarts within a scenario, so starting and stopping wait for a new line.
+# The NVIDIA driver library is unloaded as soon as it is idle, unless a scenario says otherwise
+# (the app keeps it for a minute; scenario 13 tests that).
 tray_with() {   # tray_with [VARIABLE=value ...]: starts the tray app and waits until it is up
     local before; before=$(lines "started:")
-    (cd "$BIN" && run "$@" "$WINE" "C:\\bin\\VrrDeflicker.exe" &)
+    (cd "$BIN" && run VRRDEFLICKER_TEST_NVAPI_IDLE_MS=0 "$@" "$WINE" "C:\\bin\\VrrDeflicker.exe" &)
     wait_for_more "started:" "$before"; sleep 1
 }
 start_tray() { tray_with; }
@@ -68,7 +73,11 @@ reset() { rm -f "$VT"/* "$LOG" "$APPDATA/apps.txt" "$APPDATA/settings.ini"; rm -
 floor() { cat "$VT/nvfloor.txt" 2>/dev/null || echo 0; }   # the maximum frame interval the mock driver holds, us (0 = never set)
 writes() { local n; n=$(grep -cF -- "interval=16750 us" "$VT/nvapi.log" 2>/dev/null); echo "${n:-0}"; }   # how often the 60 Hz floor was written
 unloaded() { [ "$(grep -c Initialize "$VT/nvapi.log")" = "$(grep -c Unload "$VT/nvapi.log")" ]; }
+loaded() { ! unloaded; }
 hotkey() { (cd "$BIN" && wine "C:\\bin\\tool.exe" hotkey); }
+displaychange() { (cd "$BIN" && wine "C:\\bin\\tool.exe" displaychange); }   # as Windows announces a mode change
+resume() { (cd "$BIN" && wine "C:\\bin\\tool.exe" resume); }                 # as Windows announces waking from sleep
+floor_near() { local f; f=$(floor); [ "$f" -ge "$1" ] && [ "$f" -le "$2" ]; }    # floor_near <low> <high> (us)
 
 if scenario 1; then
 echo "== 1. no NVIDIA or AMD driver: the list and the hotkey still work, and the app says why nothing is fixed"
@@ -111,6 +120,8 @@ check "the floor went on: one 60 Hz frame (plus 0.5 %) at most between refreshes
 check "owed display recorded on disk while held" has "$APPDATA/settings.ini" "nvidiaFloorHeld=2147881090"
 check "the log says what is being done for the program" has "$LOG" "focus: flickertest.exe: refresh rate held steady"
 check "the log has what the driver read back" has "$LOG" "the driver reads 16750 us (before: 20833 us)"
+check "the floor is on the monitor the program is on" has "$LOG" 'refresh floor on for 1 display(s) (\\.\DISPLAY1)'
+check "settings are written in one piece, nothing left beside them" [ ! -e "$APPDATA/settings.ini.new" ]
 sleep 2.5
 check "a held floor is not written again and again" [ "$(writes)" = 1 ]
 wait; sleep 3
@@ -211,11 +222,11 @@ echo "== 5. NVIDIA: the driver drops the floor while it is held"
 reset; cp "$T/nvapi64.dll" "$SYS32/"
 settings ""; applist flickertest.exe
 start_tray
-focus flickertest.exe 9 &
+focus flickertest.exe 13 &
 sleep 2
 check "holding" [ "$(floor)" = "16750" ]
 rm -f "$VT/nvfloor.txt"   # what a driver that forgot it would report
-sleep 4
+sleep 8                   # it is checked every 5 seconds
 check "noticed" has "$LOG" "reads 20833 us between refreshes instead of 16750 us; the driver dropped the floor"
 check "and set it again" [ "$(floor)" = "16750" ]
 check "in the log" has "$LOG" "refresh floor set again on"
@@ -466,6 +477,122 @@ focus flickertest.exe 3
 check "a laptop whose screen is not on the NVIDIA card: noted" has "$LOG" "nvidia: no display is connected to an NVIDIA card"
 check "and the status says so" has "$LOG" "focus: flickertest.exe: listed, but no display is connected to the NVIDIA card"
 check "and nothing was written to the driver" hasnt "$VT/nvapi.log" "SetAdaptiveSyncData"
+stop_tray
+fi
+
+if scenario 14; then
+echo "== 14. NVIDIA: the driver library stays loaded for a while after use, not loaded anew for every visit"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+tray_with VRRDEFLICKER_TEST_NVAPI_IDLE_MS=6000
+focus flickertest.exe 2; sleep 3
+check "the floor came off" [ "$(floor)" = "20833" ]
+check "but the driver library is still loaded" loaded
+focus flickertest.exe 2; sleep 3
+check "the next visit did not load and start the driver again" count "$VT/nvapi.log" "Initialize" 1
+sleep 14
+check "unloaded once nothing used it for a while" unloaded
+stop_tray
+fi
+
+if scenario 15; then
+echo "== 15. NVIDIA: what a display is owed is given back when the displays change or the PC wakes up"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+start_tray
+focus flickertest.exe 3 &
+sleep 2
+check "holding" [ "$(floor)" = "16750" ]
+printf 0 > "$VT/nvsync.txt"   # G-SYNC switched off while the floor is held
+wait; sleep 3
+check "with G-SYNC off the floor cannot come off: the display is still owed" has "$APPDATA/settings.ini" "nvidiaFloorHeld=2147881090"
+printf 1 > "$VT/nvsync.txt"
+displaychange; sleep 2
+check "after the display change it came off" [ "$(floor)" = "20833" ]
+check "and nothing is owed any more" hasnt "$APPDATA/settings.ini" "nvidiaFloorHeld=2147881090"
+focus flickertest.exe 3 &
+sleep 2
+printf 0 > "$VT/nvsync.txt"
+wait; sleep 3
+check "owed again" has "$APPDATA/settings.ini" "nvidiaFloorHeld=2147881090"
+printf 1 > "$VT/nvsync.txt"
+resume; sleep 2
+check "waking from sleep is noticed" has "$LOG" "resumed from sleep"
+check "and the floor came off then" [ "$(floor)" = "20833" ]
+echo "-- G-SYNC switched on while a listed program has focus"
+printf 0 > "$VT/nvsync.txt"
+focus flickertest.exe 8 &
+sleep 2
+check "G-SYNC off: nothing held" [ "$(floor)" = "20833" ]
+printf 1 > "$VT/nvsync.txt"
+displaychange; sleep 2
+check "G-SYNC on: the floor goes on without a focus change" [ "$(floor)" = "16750" ]
+wait
+stop_tray
+check "and comes off at exit" [ "$(floor)" = "20833" ]
+fi
+
+if scenario 16; then
+echo "== 16. NVIDIA: a driver that does not answer at first (at logon, or while it restarts)"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+printf x > "$VT/nvinitfail.txt"
+start_tray
+check "the driver did not start" has "$LOG" "NvAPI_Initialize returned -1"
+check "so there is no fix for now" has "$LOG" "nvidia 0 ("
+rm -f "$VT/nvinitfail.txt"
+sleep 19   # asked again 10 seconds after the start, on the next 5 second tick
+check "it was asked again later and answers" has "$LOG" "nvidia: the driver answers again"
+focus flickertest.exe 3
+check "and the floor works" has "$VT/nvapi.log" "interval=16750 us"
+stop_tray
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+printf x > "$VT/nvinitfail.txt"
+start_tray
+rm -f "$VT/nvinitfail.txt"
+displaychange; sleep 2
+check "a display change (as when the driver restarts) asks at once" has "$LOG" "nvidia: the driver answers"
+stop_tray
+fi
+
+if scenario 17; then
+echo "== 17. NVIDIA: a display that keeps refusing the floor is not asked forever"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings ""; applist flickertest.exe
+start_tray
+focus flickertest.exe 40 &
+sleep 2
+check "holding" [ "$(floor)" = "16750" ]
+printf x > "$VT/nvrefuse.txt"; rm -f "$VT/nvfloor.txt"   # the driver dropped the floor and refuses it now
+sleep 25
+check "it tried to put the floor back" has "$LOG" "the driver dropped the floor"
+check "and gave up after three tries" has "$LOG" "did not take the floor back 3 times in a row"
+n=$(lines "the driver dropped the floor")
+sleep 8
+check "it does not keep trying" [ "$(lines "the driver dropped the floor")" = "$n" ]
+rm -f "$VT/nvrefuse.txt"
+wait; sleep 3
+check "the display is still given its own range back" [ "$(floor)" = "20833" ]
+stop_tray
+fi
+
+if scenario 18; then
+echo "== 18. NVIDIA: a noted range the display no longer has (changed with CRU, or another monitor)"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+printf 16750 > "$VT/nvfloor.txt"
+settings $'nvidiaFloorHeld=2147881090\r\nnvidiaOwnInterval=2147881090:33334'; applist flickertest.exe
+start_tray
+check "the noted interval was refused" has "$LOG" "no longer accepts its noted 33334 us"
+check "the longest one the driver accepts was found" grep -qE "it accepts at most 208(2[3-9]|3[0-5]) us" "$LOG"
+check "and the floor came off" floor_near 20823 20835
+check "nothing owed any more" hasnt "$APPDATA/settings.ini" "nvidiaFloorHeld=2147881090"
+stop_tray
+echo "-- a display seen without a floor of ours replaces a stale note"
+reset; cp "$T/nvapi64.dll" "$SYS32/"
+settings "nvidiaOwnInterval=2147881090:33334"; applist flickertest.exe
+start_tray
+check "the note now has what the display reports" has "$APPDATA/settings.ini" "nvidiaOwnInterval=2147881090:20833"
 stop_tray
 fi
 

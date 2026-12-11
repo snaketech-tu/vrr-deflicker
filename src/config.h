@@ -7,7 +7,7 @@
 #include "core.h"
 
 struct Config {
-    std::wstring appsPath, iniPath, logPath;
+    std::wstring dirPath, appsPath, iniPath, logPath;
 
     // apps.txt: the programs to look after, and how far the refresh rate may drop for each
     std::vector<core::App> apps;
@@ -30,7 +30,7 @@ struct Config {
 
     void InitPaths();                    // creates the folder
     void LoadSettings();
-    void SaveSettings() const;
+    void SaveSettings() const;           // writes the file only if something changed
     void LoadApps();                     // writes the default list on first run
     void SaveApps();
     bool ReloadAppsIfChanged();          // true if apps.txt was edited since the last load or save
@@ -38,6 +38,7 @@ struct Config {
 
 private:
     unsigned long long appsStamp_ = 0;
+    mutable std::wstring savedSettings_;   // what settings.ini was last written with
 };
 
 bool AutostartEnabled();
