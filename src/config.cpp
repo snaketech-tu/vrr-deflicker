@@ -16,11 +16,11 @@ static const wchar_t* kDefaultApps[] = {
 void Config::InitPaths() {
     wchar_t appData[MAX_PATH] = L".";
     SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData);
-    std::wstring dir = std::wstring(appData) + L"\\VrrDeflicker";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    appsPath = dir + L"\\apps.txt";
-    iniPath = dir + L"\\settings.ini";
-    logPath = dir + L"\\log.txt";
+    dirPath = std::wstring(appData) + L"\\VrrDeflicker";
+    CreateDirectoryW(dirPath.c_str(), nullptr);
+    appsPath = dirPath + L"\\apps.txt";
+    iniPath = dirPath + L"\\settings.ini";
+    logPath = dirPath + L"\\log.txt";
 }
 
 void Config::LoadSettings() {
@@ -50,21 +50,34 @@ void Config::LoadSettings() {
     }
 }
 
+// The whole file at once, and only when something in it changed: the owed displays are
+// saved at every engage and release, and one write per key would rewrite the file a dozen
+// times each time. Written beside it first and then moved over it, so a crash can never
+// leave half a file.
 void Config::SaveSettings() const {
-    auto put = [this](const wchar_t* key, const std::wstring& value) {
-        WritePrivateProfileStringW(kSection, key, value.c_str(), iniPath.c_str());
-    };
-    put(L"nvidiaFloor", nvidiaFloor ? L"1" : L"0");
-    put(L"nvidiaFloorHeld", core::FormatIds(nvidiaFloorDisplays));
-    put(L"nvidiaOwnInterval", core::FormatPairs(nvidiaOwnIntervals));
-    put(L"amd", amdFix ? L"1" : L"0");
-    put(L"amdOff", core::FormatIds(amdOffDisplays));
-    put(L"lfcFix", lfcFix ? L"1" : L"0");
-    put(L"lfcBefore", lfcBefore);
-    put(L"lfcDriver", lfcDriver);
-    put(L"lfcNoticed", lfcNoticed);
-    put(L"welcomed", welcomed ? L"1" : L"0");
-    put(L"hotkey", core::FormatHotkey(hotkey));
+    std::wstring text = core::FormatIni(kSection, {
+        { L"nvidiaFloor", nvidiaFloor ? L"1" : L"0" },
+        { L"nvidiaFloorHeld", core::FormatIds(nvidiaFloorDisplays) },
+        { L"nvidiaOwnInterval", core::FormatPairs(nvidiaOwnIntervals) },
+        { L"amd", amdFix ? L"1" : L"0" },
+        { L"amdOff", core::FormatIds(amdOffDisplays) },
+        { L"lfcFix", lfcFix ? L"1" : L"0" },
+        { L"lfcBefore", lfcBefore },
+        { L"lfcDriver", lfcDriver },
+        { L"lfcNoticed", lfcNoticed },
+        { L"welcomed", welcomed ? L"1" : L"0" },
+        { L"hotkey", core::FormatHotkey(hotkey) },
+    });
+    if (text == savedSettings_) return;
+    std::wstring temp = iniPath + L".new";
+    bool saved = WriteTextFile(temp, text) &&
+                 MoveFileExW(temp.c_str(), iniPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!saved) {   // e.g. a folder that does not allow the move: write the file in place
+        DeleteFileW(temp.c_str());
+        saved = WriteTextFile(iniPath, text);
+    }
+    if (saved) savedSettings_ = text;
+    else Log(L"settings: could not write %ls (error %lu)", iniPath.c_str(), GetLastError());
 }
 
 void Config::LoadApps() {

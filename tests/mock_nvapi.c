@@ -9,7 +9,10 @@
  * MOCK_NV_SYNC_REVISION_1=1 makes it reject revision 2 of the adaptive sync struct.
  * MOCK_NV_FLOOR_MIN_US=n makes it reject maximum frame intervals shorter than n microseconds.
  * MOCK_NV_OWN_US=n gives the panel another lowest rate than 48 Hz (n = its longest interval).
- * MOCK_NV_NO_DISPLAYS=1 drives no display, like a laptop whose screen is on the integrated graphics. */
+ * MOCK_NV_NO_DISPLAYS=1 drives no display, like a laptop whose screen is on the integrated graphics.
+ * Like a real panel's, intervals longer than its own are refused.
+ * While C:\vrrtest\nvinitfail.txt exists the driver does not start (as at logon, or during a
+ * driver restart); while C:\vrrtest\nvrefuse.txt exists it refuses every floor. */
 #include <windows.h>
 #include <stdio.h>
 #include "../src/nvidia_abi.h"
@@ -25,7 +28,12 @@ static void Trace(const char* format, ...) {
     fclose(f);
 }
 
-static int __cdecl Initialize(void) { Trace("Initialize"); return NV_OK; }
+static int FileExists(const wchar_t* path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+static int __cdecl Initialize(void) {
+    if (FileExists(L"C:\\vrrtest\\nvinitfail.txt")) { Trace("NvAPI start refused"); return -1; }
+    Trace("Initialize");
+    return NV_OK;
+}
 static int __cdecl Unload(void) { Trace("Unload"); return NV_OK; }
 
 #define DISPLAY_ID 0x80061082u
@@ -91,7 +99,10 @@ static int __cdecl SetAdaptiveSyncData(uint32_t display, NvSetAdaptiveSyncData* 
         Trace("SetAdaptiveSyncData: microseconds %u and nanoseconds %llu disagree", data->maxFrameInterval, data->maxFrameIntervalNs);
         return -5;
     }
-    if (us && (off || !SyncIsOn() || us < EnvNumber("MOCK_NV_FLOOR_MIN_US"))) {
+    unsigned own = EnvNumber("MOCK_NV_OWN_US");
+    if (!own) own = EDID_FLOOR_US;
+    if (us && (off || !SyncIsOn() || us < EnvNumber("MOCK_NV_FLOOR_MIN_US") || us > own + 2 ||
+               FileExists(L"C:\\vrrtest\\nvrefuse.txt"))) {
         Trace("SetAdaptiveSyncData(%08X, off=%d, interval=%u us, revision %d) -> refused", display, off, us, revision);
         return -5;
     }

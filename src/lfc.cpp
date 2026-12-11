@@ -3,7 +3,6 @@
 #include "util.h"
 #include <windows.h>
 #include <setupapi.h>
-#include <process.h>
 #include <shellapi.h>
 #include <cwchar>
 #include <vector>
@@ -16,10 +15,13 @@ const wchar_t* kValueName = L"vrrFrameSplitBehavior";
 const GUID kDisplayClass = { 0x4d36e968, 0xe325, 0x11ce, { 0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18 } };
 
 // The vendor id the adapters are matched by. NVIDIA's is 10DE. The end-to-end test runs on
-// Wine's emulated adapter, whose id it passes in VRRDEFLICKER_TEST_VENDOR.
+// Wine's emulated adapter, whose id it passes in VRRDEFLICKER_TEST_VENDOR; only the test
+// build (built with VRRDEFLICKER_TEST, see tests/wine_test.sh) reads it.
 std::wstring VendorTag() {
+#ifdef VRRDEFLICKER_TEST
     wchar_t test[16] = L"";
     if (GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_VENDOR", test, 16) && test[0]) return std::wstring(L"VEN_") + test;
+#endif
     return L"VEN_10DE";
 }
 
@@ -154,22 +156,9 @@ std::wstring SetArguments(uint32_t value) {
 
 std::wstring DeleteArguments() { return L"--lfc-delete"; }
 
-namespace {
-struct Waiter { HANDLE process; HWND window; UINT message; };
-
-unsigned __stdcall Wait(void* arg) {
-    Waiter* waiter = (Waiter*)arg;
-    WaitForSingleObject(waiter->process, INFINITE);
-    DWORD code = kNotStarted;
-    if (!GetExitCodeProcess(waiter->process, &code)) code = kNotStarted;
-    CloseHandle(waiter->process);
-    PostMessageW(waiter->window, waiter->message, (WPARAM)code, 0);
-    delete waiter;
-    return 0;
-}
-}  // namespace
-
-bool StartHelper(HWND window, UINT message, const std::wstring& arguments, int* result) {
+// No thread waits for the helper: the app's message loop waits on its process along with
+// the window messages, so nothing can be left hanging if a thread could not be started.
+HANDLE StartHelper(HWND window, const std::wstring& arguments, int* result) {
     std::wstring exe = ExePath();
     SHELLEXECUTEINFOW info = {};
     info.cbSize = sizeof(info);
@@ -183,12 +172,17 @@ bool StartHelper(HWND window, UINT message, const std::wstring& arguments, int* 
         DWORD error = GetLastError();
         *result = error == ERROR_CANCELLED ? kCancelled : kNotStarted;
         Log(L"driver setting: helper %ls (error %lu)", error == ERROR_CANCELLED ? L"not started, the administrator prompt was declined" : L"could not be started", error);
-        return false;
+        return nullptr;
     }
     Log(L"driver setting: helper started with administrator rights: %ls", arguments.c_str());
-    HANDLE thread = (HANDLE)_beginthreadex(nullptr, 0, Wait, new Waiter{ info.hProcess, window, message }, 0, nullptr);
-    if (thread) CloseHandle(thread);
-    return true;
+    return info.hProcess;
+}
+
+int HelperResult(HANDLE process) {
+    DWORD code = kNotStarted;
+    if (!GetExitCodeProcess(process, &code)) code = kNotStarted;
+    CloseHandle(process);
+    return (int)code;
 }
 
 }  // namespace lfc

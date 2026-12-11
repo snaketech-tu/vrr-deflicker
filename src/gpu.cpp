@@ -68,9 +68,12 @@ bool Drives(const std::vector<std::wstring>& hardwareIds, const std::vector<std:
 std::vector<Adapter> List() {
     std::vector<Adapter> adapters;
     wchar_t test[16] = L"";
-    bool testing = GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_GPU", test, 16) && test[0];
+    bool testing = false, testIdle = false;
+#ifdef VRRDEFLICKER_TEST   // only the test build (tests/wine_test.sh) reads these
+    testing = GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_GPU", test, 16) && test[0];
     wchar_t idle[4] = L"";
-    bool testIdle = GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_GPU_IDLE", idle, 4) && idle[0] == L'1';
+    testIdle = GetEnvironmentVariableW(L"VRRDEFLICKER_TEST_GPU_IDLE", idle, 4) && idle[0] == L'1';
+#endif
     std::vector<std::wstring> driving = DrivingIds();
     HDEVINFO set = SetupDiGetClassDevsW(&kDisplayClass, nullptr, nullptr, DIGCF_PRESENT);
     if (set == INVALID_HANDLE_VALUE) return adapters;

@@ -71,7 +71,37 @@ int main() {
         CHECK(FloorHz({ FloorMode::Game, 0 }, 60, 100) == 60);      // nonsense minimum: still never above the mode's rate
         for (unsigned hz : { 60u, 75u, 120u, 144u, 165u, 240u, 360u })
             CHECK(FloorHz({ FloorMode::Game, 0 }, hz, 0) * 2 <= hz);
+        // above half the full rate some frame rates have no multiple left in the range
+        CHECK(FloorKeepsVrr(82, 165) && FloorKeepsVrr(48, 165));
+        CHECK(!FloorKeepsVrr(124, 165) && !FloorKeepsVrr(83, 165) && !FloorKeepsVrr(165, 165));
+        CHECK(!FloorKeepsVrr(0, 0));
+        for (unsigned hz : { 60u, 75u, 120u, 144u, 165u, 240u, 360u })
+            CHECK(FloorKeepsVrr(FloorHz({ FloorMode::Game, 0 }, hz, 0), hz) && !FloorKeepsVrr(FloorHz({ FloorMode::Strong, 0 }, hz, 0), hz));
+        CHECK(FormatAppList({}, 48, 165).find(L"Up to 82 VRR keeps working") != std::wstring::npos);
+        CHECK(FormatAppList({}, 48, 60).find(L"Up to") == std::wstring::npos);   // no room for a floor that keeps VRR
+        CHECK(FormatAppList({}).find(L"may stutter") != std::wstring::npos);      // the warning is there in general
     }
+    {   // a display's own interval, noted to put it back when a floor comes off (60 Hz mode: steady floor 16750 us)
+        Pairs own;
+        NoteOwnInterval(&own, 1, 16752, 16750, true);
+        CHECK(own.empty());                                         // could be a floor: never noted
+        NoteOwnInterval(&own, 1, 20833, 16750, false);
+        CHECK(PairValue(own, 1) == 20833);
+        NoteOwnInterval(&own, 1, 33334, 16750, false);
+        CHECK(PairValue(own, 1) == 33334);                          // a longer one is always taken
+        NoteOwnInterval(&own, 1, 20833, 16750, false);
+        CHECK(PairValue(own, 1) == 33334);                          // a shorter one could be a floor left behind
+        NoteOwnInterval(&own, 1, 20833, 16750, true);
+        CHECK(PairValue(own, 1) == 20833);                          // unless nothing of ours can be on the display
+        NoteOwnInterval(&own, 2, 41667, 16750, true);
+        CHECK(own.size() == 2 && PairValue(own, 2) == 41667 && PairValue(own, 3) == 0);
+        ForgetPair(&own, 1);
+        CHECK(own.size() == 1 && PairValue(own, 1) == 0);
+        ForgetPair(&own, 9);
+        CHECK(own.size() == 1);
+    }
+    CHECK(FormatIni(L"settings", { { L"a", L"1" }, { L"b", L"" } }) == L"[settings]\r\na=1\r\nb=\r\n");
+    CHECK(FormatIni(L"s", {}) == L"[s]\r\n");
 
     CHECK(ParseIds(L"").empty());
     CHECK((ParseIds(L"12,34") == std::vector<uint64_t>{12, 34}));
@@ -152,6 +182,22 @@ int main() {
         FocusHold h(0, 0);
         CHECK(h.Update(true, 0) == FocusHold::Engage);
         CHECK(h.Update(false, 0) == FocusHold::Release);
+    }
+    {   // DueInMs says when to call Update again, so one timer can be set for that moment
+        FocusHold h(700, 3000);
+        CHECK(h.DueInMs(0) == 0);                              // nothing pending
+        h.Update(true, 1000);
+        CHECK(h.DueInMs(1000) == 700);
+        CHECK(h.DueInMs(1500) == 200);
+        CHECK(h.DueInMs(1700) == 0 && h.DueInMs(9999) == 0);   // due or overdue
+        CHECK(h.Update(true, 1000 + h.DueInMs(1000)) == FocusHold::Engage);   // exactly then
+        CHECK(h.DueInMs(1700) == 0);                           // engaged and focused: nothing pending
+        h.Update(false, 2000);
+        CHECK(h.DueInMs(2000) == 2700);                        // counted from the last time it was focused (1700)
+        CHECK(h.DueInMs(4500) == 200);
+        CHECK(h.Update(false, 4699) == FocusHold::None);
+        CHECK(h.Update(false, 2000 + h.DueInMs(2000)) == FocusHold::Release);
+        CHECK(h.DueInMs(5000) == 0);
     }
 
     {   // hotkeys

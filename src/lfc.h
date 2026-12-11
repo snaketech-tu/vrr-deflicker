@@ -43,10 +43,11 @@ enum Result {
     kNotStarted = 101,      // not the helper's: it could not be started
 };
 
-// Starts the helper with administrator rights (Windows asks the user) and posts `message`
-// to `window` with the Result as wParam when it is done. False if it did not start; then
-// *result says why (kCancelled or kNotStarted).
-bool StartHelper(HWND window, UINT message, const std::wstring& arguments, int* result);
+// Starts the helper with administrator rights (Windows asks the user) and returns its
+// process, which is signalled when it is done; HelperResult then reads the Result and closes
+// it. Null if it did not start; then *result says why (kCancelled or kNotStarted).
+HANDLE StartHelper(HWND window, const std::wstring& arguments, int* result);
+int HelperResult(HANDLE process);
 
 // Command lines for StartHelper.
 std::wstring SetArguments(uint32_t value);
