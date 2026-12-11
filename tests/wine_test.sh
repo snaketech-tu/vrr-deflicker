@@ -599,10 +599,10 @@ fi
 if scenario 19; then
 echo "== 19. the panel offers the program the user was in, also when none took focus since the start"
 reset; settings ""; applist flickertest.exe
-focus othertest.exe 25 &   # the program the user was in
+focus othertest.exe 25 once &   # the program the user was in (does not take the focus back)
 sleep 3
-focus searchhost.exe 25 &  # then a window of Windows itself (search) took the focus: not a program to list
-sleep 3
+focus searchhost.exe 25 &       # then a window of Windows itself (search) took the focus: not a program to list
+sleep 4
 start_tray
 check "no program had focus since the start" hasnt "$LOG" "othertest.exe"
 (cd "$BIN" && wine "C:\\bin\\tool.exe" menu); sleep 2
